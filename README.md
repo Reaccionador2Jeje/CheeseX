@@ -51,6 +51,7 @@ cheesex help
 Commands currently available:
 
 ```sh
+cheesex update-self
 cheesex api status
 cheesex node status
 cheesex providers list
@@ -63,7 +64,7 @@ Set `CHEESEX_API_URL` when using a Control Plane other than the local developmen
 CHEESEX_API_URL=https://your-control-plane.example cheesex providers list
 ```
 
-The CLI is a client for the Control Plane; it does not run workloads locally or bypass provider authorization. The NPM package source lives in `package.json` and `bin/cheesex.js`. It is not yet published to NPM.
+Run `cheesex update-self` to install the latest published version globally through NPM. This command requires the package to be published and NPM to be available. The CLI is a client for the Control Plane; it does not run workloads locally or bypass provider authorization. The NPM package source lives in `package.json` and `bin/cheesex.js`. It is not yet published to NPM.
 
 ## Run locally
 
