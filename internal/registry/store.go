@@ -51,7 +51,7 @@ func Open(path string) (*Store, error) {
 }
 
 func (s *Store) Enroll(name string, capacity scheduler.Node) (Provider, string, error) {
-	if name == "" || capacity.CPUTotal < 1 || capacity.CPUAvailable < 1 || capacity.MemoryTotalMB < 1 || capacity.MemoryFreeMB < 1 {
+	if name == "" || capacity.CPUTotal < 1 || capacity.CPUAvailable < 1 || capacity.CPUAvailable > capacity.CPUTotal || capacity.MemoryTotalMB < 1 || capacity.MemoryFreeMB < 1 || capacity.MemoryFreeMB > capacity.MemoryTotalMB {
 		return Provider{}, "", errors.New("provider name and positive CPU/memory capacity are required")
 	}
 	id, err := randomToken(16); if err != nil { return Provider{}, "", err }
