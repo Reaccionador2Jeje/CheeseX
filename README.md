@@ -2,11 +2,11 @@
 
 **CheeseX** is an open-source distributed digital server infrastructure. Independent providers contribute capacity from computers they own and explicitly enroll, forming a shared network that users can consume as cloud services.
 
-CheeseX is more than a Docker runner: it is designed as a distributed cloud platform with compute, containers, storage, databases, hosting, private networking and multi-node clusters. Docker is one workload runtime. PC virtual machines and desktop-PC emulation are out of scope; those belong to the separate QORVEX project.
+CheeseX is designed as a distributed cloud platform: compute, containers, storage, databases, hosting, private networking and multi-node clusters. Docker is one workload runtime. PC virtual machines and desktop-PC emulation are out of scope; those belong to the separate QORVEX project.
 
 ## Platform services
 
-| Service | Purpose | Current stage |
+| Service | Purpose | Stage |
 |---|---|---|
 | CheeseX Containers | Docker-based container workloads | Foundation |
 | CheeseX Compute | CPU and memory capacity allocation | Foundation |
@@ -16,21 +16,27 @@ CheeseX is more than a Docker runner: it is designed as a distributed cloud plat
 | CheeseX Networks | Private connectivity between services | Planned |
 | CheeseX Clusters | Multi-node distributed applications | Planned |
 
+## Current implementation
+
+- Go-based CheeseX Node for Linux and Windows.
+- Persistent provider registry stored as JSON on the control-plane host.
+- Enrollment protected by a control-plane bootstrap secret.
+- Per-provider random bearer tokens; only token hashes are stored.
+- Heartbeats update CPU and memory capacity.
+- Providers are considered offline after 90 seconds without a heartbeat.
+- Scheduler selects an enrolled, online provider with a fresh heartbeat and enough free CPU and memory.
+- Service catalog and HTTP API.
+
+The current scheduler creates a **placement plan only**. It does not reserve capacity, deploy containers, mount storage or run remote commands yet.
+
 ## Architecture
 
-- **Control plane:** API, identity, provider enrollment, service catalog, scheduler and usage accounting.
-- **Provider nodes:** Linux and Windows agents that report capacity and run explicitly authorized workloads.
-- **Workload layer:** container runtime, compute services, storage, databases, hosting and private networks.
-- **Dashboard:** user and provider interface for deploying and managing services.
+- **Control plane:** API, provider enrollment, registry, service catalog and scheduler.
+- **Provider nodes:** Linux and Windows agents that report capacity and eventually run explicitly authorized workloads.
+- **Workload layer:** containers, compute services, storage, databases, hosting and private networks.
+- **Dashboard:** future user and provider interface.
 
-The current repository milestone implements the service catalog and a resource-aware placement planner. The planner selects an enrolled, online node with a fresh heartbeat and enough available CPU and memory. It does not yet reserve resources, persist a fleet registry, or deploy workloads; those require the authenticated control plane and durable state layer.
-
-## Supported provider hosts
-
-- Linux (initially targeting Debian, Ubuntu, Fedora and Arch Linux)
-- Windows 10 and Windows 11 (64-bit)
-
-## Build
+## Run locally
 
 Requires Go 1.23 or newer.
 
@@ -38,35 +44,48 @@ Requires Go 1.23 or newer.
 go test ./...
 go build -o cheesex-node ./cmd/cheesex-node
 ./cheesex-node doctor
+```
+
+Start the local API:
+
+```sh
+export CHEESEX_ENROLLMENT_TOKEN="$(openssl rand -hex 32)"
 ./cheesex-node serve
 ```
 
-On Windows PowerShell:
+On Windows PowerShell, set `$env:CHEESEX_ENROLLMENT_TOKEN` before starting the service.
 
-```powershell
-go test ./...
-go build -o cheesex-node.exe ./cmd/cheesex-node
-.\\cheesex-node.exe doctor
-.\\cheesex-node.exe serve
-```
+The API listens on `127.0.0.1:9780` by default. Registry data is stored in the user's configuration directory under `CheeseX/registry.json`. Set `CHEESEX_STATE_DIR` to choose another state directory.
 
-## Local API
-
-The agent listens on `127.0.0.1:9780` by default:
+## API
 
 - `GET /health`
 - `GET /v1/node/capacity`
 - `GET /v1/platform/services`
-- `POST /v1/scheduler/plan`
+- `GET /v1/providers`
+- `POST /v1/providers/enroll` — requires the enrollment bearer token; returns a provider token once.
+- `POST /v1/providers/{id}/heartbeat` — requires that provider's bearer token.
+- `POST /v1/scheduler/plan` — chooses from the persisted provider registry.
 
-The local API is loopback-only. The scheduler endpoint is currently a planning operation over the node inventory supplied in the request; it does not launch workloads or expose provider machines to the public internet.
+Example enrollment request:
 
-## Provider safety
+```sh
+curl -X POST http://127.0.0.1:9780/v1/providers/enroll \
+  -H "Authorization: Bearer $CHEESEX_ENROLLMENT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"provider-one","cpu_total":8,"cpu_available":6,"memory_total_mb":16384,"memory_available_mb":8192}'
+```
 
-- A provider's resources are not shared until the owner explicitly enrolls the node.
-- Node eligibility requires online status, enrollment, sufficient free resources and a recent heartbeat.
-- No remote command execution or automatic workload deployment is included.
-- Future workload execution must use authenticated control-plane communication, explicit provider consent, quotas and workload isolation.
+Save the returned `provider_token` securely. It is not shown again.
+
+## Security boundaries
+
+- The API binds to loopback only; remote access and public provider enrollment are not enabled.
+- Enrollment is disabled unless `CHEESEX_ENROLLMENT_TOKEN` is configured.
+- Each enrolled provider receives an individual random token; only its SHA-256 hash is persisted.
+- Registry files are created with owner-only directory permissions where supported.
+- No remote command execution or automatic workload deployment exists.
+- A future public control plane must add TLS, user identity, authorization, quotas, audit logs and workload isolation before it accepts internet traffic.
 
 ## License
 
