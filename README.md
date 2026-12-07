@@ -47,4 +47,4 @@ The first release intentionally binds to loopback only. It does not expose a pro
 
 ## License
 
-Apache-2.0.
+MIT (see [LICENSE](LICENSE)).
