@@ -7,8 +7,13 @@ import (
 )
 
 func TestHealth(t *testing.T) {
-	request := httptest.NewRequest(http.MethodGet, "/health", nil)
 	response := httptest.NewRecorder()
-	New().ServeHTTP(response, request)
-	if response.Code != http.StatusOK { t.Fatalf("expected status 200, got %d", response.Code) }
+	New().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/health", nil))
+	if response.Code != http.StatusOK { t.Fatalf("expected 200, got %d", response.Code) }
+}
+
+func TestServiceCatalog(t *testing.T) {
+	response := httptest.NewRecorder()
+	New().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/platform/services", nil))
+	if response.Code != http.StatusOK { t.Fatalf("expected 200, got %d", response.Code) }
 }
