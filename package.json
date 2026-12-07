@@ -1,0 +1,38 @@
+{
+  "name": "cheesex-cli",
+  "version": "0.1.0",
+  "description": "Official command-line interface for the CheeseX distributed cloud infrastructure",
+  "type": "module",
+  "bin": {
+    "cheesex": "./bin/cheesex.js"
+  },
+  "files": [
+    "bin/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "pack:check": "npm pack --dry-run"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Reaccionador2Jeje/CheeseX.git"
+  },
+  "homepage": "https://github.com/Reaccionador2Jeje/CheeseX#readme",
+  "bugs": {
+    "url": "https://github.com/Reaccionador2Jeje/CheeseX/issues"
+  },
+  "license": "MIT",
+  "keywords": [
+    "cheesex",
+    "cloud",
+    "distributed",
+    "infrastructure",
+    "containers",
+    "cli"
+  ]
+}
