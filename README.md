@@ -36,6 +36,35 @@ The current scheduler creates a **placement plan only**. It does not reserve cap
 - **Workload layer:** containers, compute services, storage, databases, hosting and private networks.
 - **Dashboard:** future user and provider interface.
 
+## CheeseX CLI (NPM)
+
+The official JavaScript CLI is packaged as `cheesex-cli` and exposes the `cheesex` command. It works on Node.js 20+ and communicates with the CheeseX Control Plane HTTP API.
+
+After the package is published to the public NPM registry:
+
+```sh
+npm install --global cheesex-cli
+cheesex --version
+cheesex help
+```
+
+Commands currently available:
+
+```sh
+cheesex api status
+cheesex node status
+cheesex providers list
+cheesex services
+```
+
+Set `CHEESEX_API_URL` when using a Control Plane other than the local development API:
+
+```sh
+CHEESEX_API_URL=https://your-control-plane.example cheesex providers list
+```
+
+The CLI is a client for the Control Plane; it does not run workloads locally or bypass provider authorization. The NPM package source lives in `package.json` and `bin/cheesex.js`. It is not yet published to NPM.
+
 ## Run locally
 
 Requires Go 1.23 or newer.
