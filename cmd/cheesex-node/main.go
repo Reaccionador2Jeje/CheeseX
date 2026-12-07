@@ -55,7 +55,7 @@ Commands:
   doctor    Inspect local host capacity
   serve     Start the local status API
 
-The first milestone is local-only. It does not enroll the host or run workloads.
+The API is loopback-only. Provider enrollment requires CHEESEX_ENROLLMENT_TOKEN; workloads are not executed.
 `, version)
 }
 
