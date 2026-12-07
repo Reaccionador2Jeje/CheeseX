@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(await readFile(path.join(packageRoot, "package.json"), "utf8"));
@@ -16,6 +17,7 @@ Usage:
 
 Commands:
   version, --version       Print CLI version
+  update-self              Update the global CheeseX CLI installation
   help                     Show help
   api status               Check the configured CheeseX Control Plane
   node status              Show local node capacity from the Control Plane
@@ -62,6 +64,20 @@ async function main() {
   }
   if (command === "version" || command === "--version" || command === "-v") {
     console.log(pkg.version);
+    return;
+  }
+  if (command === "update-self" && !subcommand) {
+    console.log(`Updating CheeseX CLI to the latest ${pkg.name} release...`);
+    const isWindows = process.platform === "win32";
+    const result = spawnSync(isWindows ? "npm.cmd" : "npm", ["install", "--global", `${pkg.name}@latest`], {
+      stdio: "inherit",
+      shell: isWindows
+    });
+    if (result.error) throw new Error(`Could not start npm: ${result.error.message}`);
+    if (result.status !== 0) {
+      throw new Error(`npm update failed${result.status === null ? "" : ` (exit code ${result.status})`}. Check that npm is installed and the package is available in the registry.`);
+    }
+    console.log("CheeseX CLI update completed.");
     return;
   }
   if (command === "api" && subcommand === "status") {
