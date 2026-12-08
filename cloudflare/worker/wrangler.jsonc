@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cheesex-control-plane",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-07",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cheesex-control-plane",
+      "database_id": "3b64ca2d-d155-49f4-b8ba-45e303196641"
+    }
+  ]
+}
