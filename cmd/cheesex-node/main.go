@@ -19,7 +19,7 @@ import (
 	"github.com/Reaccionador2Jeje/CheeseX/internal/httpapi"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -53,9 +53,9 @@ Usage:
 Commands:
   version   Print version and platform
   doctor    Inspect local host capacity
-  serve     Start the local status API
+  serve     Start the local API for Docker containers and logical servers
 
-The API is loopback-only. Provider enrollment requires CHEESEX_ENROLLMENT_TOKEN; workloads are not executed.
+The API is loopback-only. Docker Engine is required for workload operations. Provider enrollment requires CHEESEX_ENROLLMENT_TOKEN.
 `, version)
 }
 
