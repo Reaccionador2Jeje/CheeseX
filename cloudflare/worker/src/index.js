@@ -62,7 +62,7 @@ async function readJSON(request) {
 
 async function listProviders(env) {
   const result = await env.DB.prepare(
-    "SELECT id, name, platform, cpu_total, cpu_available, memory_total_mb, memory_available_mb, created_at, updated_at FROM providers ORDER BY created_at ASC"
+    "SELECT p.id, p.name, p.platform, p.cpu_total, p.cpu_available, p.memory_total_mb, p.memory_available_mb, p.created_at, p.updated_at, COALESCE((SELECT SUM(r.cpu_cores) FROM reservations r WHERE r.provider_id = p.id AND r.status = 'reserved' AND r.expires_at > datetime('now')), 0) AS reserved_cpu_cores, COALESCE((SELECT SUM(r.memory_mb) FROM reservations r WHERE r.provider_id = p.id AND r.status = 'reserved' AND r.expires_at > datetime('now')), 0) AS reserved_memory_mb FROM providers p ORDER BY p.created_at ASC"
   ).all();
   const now = Date.now();
   return (result.results || []).map((p) => {
@@ -129,6 +129,49 @@ async function api(request, env, url) {
     }
     return json({ id, online: true, updated_at: now });
   }
+  if (path === "/v1/scheduler/reservations" && request.method === "POST") {
+    if (!env.SCHEDULER_TOKEN || !constantTimeEqual(await sha256(bearer(request)), await sha256(env.SCHEDULER_TOKEN))) {
+      return json({ error: "scheduler authorization required" }, 401);
+    }
+    let input;
+    try { input = await readJSON(request); } catch { return json({ error: "invalid reservation request" }, 400); }
+    const serviceId = typeof input.service_id === "string" ? input.service_id.trim().slice(0, 80) : "";
+    const cpu = input.cpu_cores;
+    const memory = input.memory_mb;
+    const ttl = input.ttl_seconds === undefined ? 1800 : input.ttl_seconds;
+    if (!serviceId || !Number.isInteger(cpu) || cpu < 1 || cpu > 256 || !Number.isInteger(memory) || memory < 1 || memory > 1048576 || !Number.isInteger(ttl) || ttl < 60 || ttl > 86400) {
+      return json({ error: "service_id, cpu_cores, memory_mb and ttl_seconds must be valid positive values (TTL 60-86400 seconds)" }, 422);
+    }
+    const providers = await listProviders(env);
+    const eligible = providers.filter((p) => p.online && p.platform !== "android" && p.cpu_available - p.reserved_cpu_cores >= cpu && p.memory_available_mb - p.reserved_memory_mb >= memory);
+    eligible.sort((a, b) => (a.cpu_available - a.reserved_cpu_cores) * (a.memory_available_mb - a.reserved_memory_mb) - (b.cpu_available - b.reserved_cpu_cores) * (b.memory_available_mb - b.reserved_memory_mb));
+    if (!eligible.length) return json({ error: "no online workload-capable provider has enough unreserved capacity" }, 409);
+    const reservationId = crypto.randomUUID();
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ttl * 1000).toISOString();
+    const createdAt = now.toISOString();
+    const result = await env.DB.prepare(
+      "INSERT INTO reservations (id, provider_id, service_id, cpu_cores, memory_mb, status, created_at, expires_at) SELECT ?, p.id, ?, ?, ?, 'reserved', ?, ? FROM providers p WHERE p.id = ? AND p.platform IN ('linux', 'windows', 'darwin') AND datetime(p.updated_at) >= datetime('now', '-90 seconds') AND p.cpu_available - COALESCE((SELECT SUM(r.cpu_cores) FROM reservations r WHERE r.provider_id = p.id AND r.status = 'reserved' AND r.expires_at > datetime('now')), 0) >= ? AND p.memory_available_mb - COALESCE((SELECT SUM(r.memory_mb) FROM reservations r WHERE r.provider_id = p.id AND r.status = 'reserved' AND r.expires_at > datetime('now')), 0) >= ?"
+    ).bind(reservationId, serviceId, cpu, memory, createdAt, expiresAt, eligible[0].id, cpu, memory).run();
+    if (!result.meta || result.meta.changes !== 1) return json({ error: "capacity changed during reservation; request a new placement" }, 409);
+    return json({ reservation: { id: reservationId, provider_id: eligible[0].id, service_id: serviceId, cpu_cores: cpu, memory_mb: memory, status: "reserved", created_at: createdAt, expires_at: expiresAt } }, 201);
+  }
+  const reservationMatch = path.match(/^\\/v1\\/scheduler\\/reservations\\/([0-9a-f-]+)$/i);
+  if (reservationMatch && (request.method === "GET" || request.method === "DELETE")) {
+    if (!env.SCHEDULER_TOKEN || !constantTimeEqual(await sha256(bearer(request)), await sha256(env.SCHEDULER_TOKEN))) {
+      return json({ error: "scheduler authorization required" }, 401);
+    }
+    const id = reservationMatch[1];
+    if (request.method === "DELETE") {
+      const released = await env.DB.prepare("UPDATE reservations SET status = 'released' WHERE id = ? AND status = 'reserved'").bind(id).run();
+      if (!released.meta || released.meta.changes !== 1) return json({ error: "active reservation not found" }, 404);
+      return json({ id, status: "released" });
+    }
+    const reservation = await env.DB.prepare("SELECT id, provider_id, service_id, cpu_cores, memory_mb, status, created_at, expires_at FROM reservations WHERE id = ?").bind(id).first();
+    if (!reservation) return json({ error: "reservation not found" }, 404);
+    const expired = reservation.status === "reserved" && Date.parse(reservation.expires_at) <= Date.now();
+    return json({ reservation: { ...reservation, status: expired ? "expired" : reservation.status } });
+  }
   if (request.method === "POST" && path === "/v1/scheduler/plan") {
     let input;
     try { input = await readJSON(request); } catch { return json({ error: "invalid scheduler request" }, 400); }
@@ -137,10 +180,10 @@ async function api(request, env, url) {
     }
     const providers = await listProviders(env);
     const now = Date.now();
-    const candidates = providers.filter((p) => p.online && p.cpu_available >= input.cpu_cores && p.memory_available_mb >= input.memory_mb);
+    const candidates = providers.filter((p) => p.online && p.platform !== "android" && (p.cpu_available - p.reserved_cpu_cores) >= input.cpu_cores && (p.memory_available_mb - p.reserved_memory_mb) >= input.memory_mb);
     candidates.sort((a, b) => (a.cpu_available * a.memory_available_mb) - (b.cpu_available * b.memory_available_mb));
     if (!candidates.length) return json({ error: "no eligible provider node has enough available capacity" }, 409);
-    return json({ node_id: candidates[0].id, service_id: input.service_id, cpu_cores: input.cpu_cores, memory_mb: input.memory_mb, created_at: new Date(now).toISOString(), plan_only: true });
+    return json({ node_id: candidates[0].id, service_id: input.service_id, cpu_cores: input.cpu_cores, memory_mb: input.memory_mb, reserved_cpu_cores: candidates[0].reserved_cpu_cores, reserved_memory_mb: candidates[0].reserved_memory_mb, created_at: new Date(now).toISOString(), plan_only: true, note: "Placement preview only. Use POST /v1/scheduler/reservations with SCHEDULER_TOKEN to reserve capacity." });
   }
   return json({ error: "not found" }, 404);
 }
