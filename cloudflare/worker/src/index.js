@@ -156,7 +156,7 @@ async function api(request, env, url) {
     if (!result.meta || result.meta.changes !== 1) return json({ error: "capacity changed during reservation; request a new placement" }, 409);
     return json({ reservation: { id: reservationId, provider_id: eligible[0].id, service_id: serviceId, cpu_cores: cpu, memory_mb: memory, status: "reserved", created_at: createdAt, expires_at: expiresAt } }, 201);
   }
-  const reservationMatch = path.match(/^\\/v1\\/scheduler\\/reservations\\/([0-9a-f-]+)$/i);
+  const reservationMatch = path.match(/^\/v1\/scheduler\/reservations\/([0-9a-f-]+)$/i);
   if (reservationMatch && (request.method === "GET" || request.method === "DELETE")) {
     if (!env.SCHEDULER_TOKEN || !constantTimeEqual(await sha256(bearer(request)), await sha256(env.SCHEDULER_TOKEN))) {
       return json({ error: "scheduler authorization required" }, 401);
