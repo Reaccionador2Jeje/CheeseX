@@ -14,6 +14,8 @@ test("shows help", () => {
   const result = spawnSync(process.execPath, [cli.pathname, "help"], { encoding: "utf8" });
   assert.equal(result.status, 0);
   assert.match(result.stdout, /providers list/);
+  assert.match(result.stdout, /containers create/);
+  assert.match(result.stdout, /servers create/);
   assert.match(result.stdout, /CHEESEX_API_URL/);
 });
 
