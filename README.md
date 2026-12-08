@@ -12,7 +12,7 @@ CheeseX is designed as a distributed cloud platform: compute, containers, storag
 | CheeseX Compute | CPU and memory capacity allocation | Foundation |
 | CheeseX Storage | Distributed persistent storage | Planned |
 | CheeseX Database | Managed database services | Planned |
-| CheeseX Hosting | Websites and application hosting | Planned |
+| CheeseX Hosting | Static websites and Docker application hosting | First implementation |
 | CheeseX Networks | Private connectivity between services | Planned |
 | CheeseX Clusters | Multi-node distributed applications | Planned |
 
@@ -168,3 +168,25 @@ Save the returned `provider_token` securely. It is not shown again.
 ## License
 
 MIT (see [LICENSE](LICENSE)).
+
+
+## CheeseX Hosting (first implementation)
+
+CheeseX Hosting supports both static websites and Docker-backed web applications from the first API version.
+
+- Static sites: upload versioned files to the configured R2 bucket, then publish the version. The public URL is `/sites/<slug>/` on the Control Plane hostname.
+- Docker applications: submit a validated image and resource limits. The Control Plane creates a queued deployment job for an eligible Linux, Windows or macOS provider.
+- Provider job claim and status endpoints use each provider's individual bearer token. The operator's `HOSTING_TOKEN` is separate from `SCHEDULER_TOKEN` and provider credentials.
+- Providers claim work over outbound HTTPS; no inbound provider port is required. Android Termux remains a capacity-reporting provider and cannot claim Docker jobs.
+
+Configure the static asset bucket once:
+
+```sh
+cd cloudflare/worker
+npx wrangler r2 bucket create cheesex-hosting-assets
+npx wrangler d1 migrations apply cheesex-control-plane --remote
+npx wrangler secret put HOSTING_TOKEN
+npx wrangler deploy
+```
+
+The Worker also requires the existing `ENROLLMENT_TOKEN` and `SCHEDULER_TOKEN` secrets. The hosting API is operator-token protected in this initial release. Static site upload uses `PUT /v1/hosting/sites/<site-id>/files/<relative-path>?version=<version>` and publish uses `POST /v1/hosting/sites/<site-id>/deployments` with `{"kind":"static","version":"v1"}`. Docker deployment uses the same endpoint with `{"kind":"docker","image":"nginx:stable","cpu_cores":1,"memory_mb":512,"container_port":80}`. Docker jobs are queued and require the provider agent's job-polling runtime to execute; a queued deployment is not advertised as live until a provider reports success.
