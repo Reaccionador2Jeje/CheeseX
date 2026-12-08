@@ -67,7 +67,8 @@ async function listProviders(env) {
   const now = Date.now();
   return (result.results || []).map((p) => {
     const updated = Date.parse(p.updated_at);
-    const online = Number.isFinite(updated) && now - updated <= 90000;\n    return { ...p, online, state: online ? "online" : "offline", enrolled: true };
+    const online = Number.isFinite(updated) && now - updated <= 90000;
+    return { ...p, online, state: online ? "online" : "offline", enrolled: true };
   });
 }
 
