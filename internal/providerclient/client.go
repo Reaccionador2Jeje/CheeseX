@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -39,6 +40,7 @@ type capacityPayload struct {
 	CPUAvailable int `json:"cpu_available"`
 	MemoryTotalMB uint64 `json:"memory_total_mb"`
 	MemoryAvailableMB uint64 `json:"memory_available_mb"`
+	Platform string `json:"platform"`
 }
 
 type enrollmentResponse struct {
