@@ -10,7 +10,7 @@ const services = [
   { id: "compute", name: "CheeseX Compute", description: "CPU and memory capacity allocation for server workloads.", resources: ["cpu", "memory"], stage: "foundation" },
   { id: "storage", name: "CheeseX Storage", description: "Distributed persistent storage with replication policies.", resources: ["disk", "network"], stage: "planned" },
   { id: "databases", name: "CheeseX Database", description: "Managed database services placed near compute workloads.", resources: ["cpu", "memory", "disk"], stage: "planned" },
-  { id: "hosting", name: "CheeseX Hosting", description: "Web applications and websites on the distributed node network.", resources: ["cpu", "memory", "disk", "network"], stage: "planned" },
+  { id: "hosting", name: "CheeseX Hosting", description: "Static websites and Docker-powered web applications on the distributed provider network.", resources: ["cpu", "memory", "disk", "network"], stage: "foundation" },
   { id: "networks", name: "CheeseX Networks", description: "Private service networks and secure service-to-service connectivity.", resources: ["network"], stage: "planned" },
   { id: "clusters", name: "CheeseX Clusters", description: "Multi-node distributed applications and resilient services.", resources: ["cpu", "memory", "network"], stage: "planned" }
 ];
@@ -72,8 +72,180 @@ async function listProviders(env) {
   });
 }
 
+
+async function hostingAuthorized(request, env) {
+  const supplied = bearer(request);
+  return Boolean(env.HOSTING_TOKEN && supplied &&
+    constantTimeEqual(await sha256(supplied), await sha256(env.HOSTING_TOKEN)));
+}
+
+async function providerAuthorized(request, env, id) {
+  const token = bearer(request);
+  if (!token) return false;
+  const row = await env.DB.prepare("SELECT token_hash FROM providers WHERE id = ?").bind(id).first();
+  return Boolean(row && constantTimeEqual(await sha256(token), row.token_hash));
+}
+
+function validSlug(value) {
+  return typeof value === "string" && /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$/.test(value);
+}
+
+async function hostingAPI(request, env, url) {
+  const path = url.pathname;
+  if (request.method === "POST" && path === "/v1/hosting/sites") {
+    if (!(await hostingAuthorized(request, env))) return json({ error: "hosting authorization required" }, 401);
+    let input;
+    try { input = await readJSON(request); } catch { return json({ error: "invalid site request" }, 400); }
+    const slug = typeof input.slug === "string" ? input.slug.trim().toLowerCase() : "";
+    const name = typeof input.name === "string" ? input.name.trim().slice(0, 100) : "";
+    if (!validSlug(slug) || !name) return json({ error: "a valid slug and site name are required" }, 422);
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    try {
+      await env.DB.prepare("INSERT INTO hosting_sites (id, slug, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+        .bind(id, slug, name, now, now).run();
+    } catch {
+      return json({ error: "site slug is already in use" }, 409);
+    }
+    return json({ site: { id, slug, name, status: "created", created_at: now } }, 201);
+  }
+
+  const uploadMatch = path.match(/^\\/v1\\/hosting\\/sites\\/([0-9a-f-]+)\\/files\\/(.+)$/i);
+  if (request.method === "PUT" && uploadMatch) {
+    if (!(await hostingAuthorized(request, env))) return json({ error: "hosting authorization required" }, 401);
+    if (!env.HOSTING_ASSETS) return json({ error: "static hosting storage is not configured; bind the HOSTING_ASSETS R2 bucket" }, 503);
+    const site = await env.DB.prepare("SELECT id, slug FROM hosting_sites WHERE id = ?").bind(uploadMatch[1]).first();
+    if (!site) return json({ error: "site not found" }, 404);
+    let filePath;
+    try { filePath = decodeURIComponent(uploadMatch[2]); } catch { return json({ error: "invalid file path" }, 400); }
+    if (!filePath || filePath.startsWith("/") || filePath.split("/").some((part) => !part || part === "." || part === "..") || filePath.length > 240) {
+      return json({ error: "invalid relative file path" }, 422);
+    }
+    const length = Number(request.headers.get("content-length") || "0");
+    if (length > 1048576) return json({ error: "each static file is limited to 1 MiB" }, 413);
+    const bytes = await request.arrayBuffer();
+    if (bytes.byteLength > 1048576) return json({ error: "each static file is limited to 1 MiB" }, 413);
+    const version = url.searchParams.get("version");
+    if (!version || !/^[a-zA-Z0-9-]{1,64}$/.test(version)) return json({ error: "a valid version query parameter is required" }, 422);
+    const key = site.id + "/" + version + "/" + filePath;
+    await env.HOSTING_ASSETS.put(key, bytes, { httpMetadata: { contentType: request.headers.get("content-type") || "application/octet-stream" } });
+    return json({ uploaded: true, site_id: site.id, version, path: filePath, bytes: bytes.byteLength }, 201);
+  }
+
+  const deployMatch = path.match(/^\\/v1\\/hosting\\/sites\\/([0-9a-f-]+)\\/deployments$/i);
+  if (request.method === "POST" && deployMatch) {
+    if (!(await hostingAuthorized(request, env))) return json({ error: "hosting authorization required" }, 401);
+    let input;
+    try { input = await readJSON(request); } catch { return json({ error: "invalid deployment request" }, 400); }
+    const site = await env.DB.prepare("SELECT id, slug FROM hosting_sites WHERE id = ?").bind(deployMatch[1]).first();
+    if (!site) return json({ error: "site not found" }, 404);
+    const kind = input.kind;
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    if (kind === "static") {
+      if (!env.HOSTING_ASSETS) return json({ error: "static hosting storage is not configured" }, 503);
+      const version = typeof input.version === "string" ? input.version : "";
+      if (!/^[a-zA-Z0-9-]{1,64}$/.test(version)) return json({ error: "static deployment requires a valid uploaded version" }, 422);
+      const index = await env.HOSTING_ASSETS.head(site.id + "/" + version + "/index.html");
+      if (!index) return json({ error: "index.html must be uploaded before publishing a static site" }, 422);
+      await env.DB.prepare("INSERT INTO hosting_deployments (id, site_id, kind, status, version, created_at, updated_at) VALUES (?, ?, 'static', 'active', ?, ?, ?)")
+        .bind(id, site.id, version, now, now).run();
+      await env.DB.prepare("UPDATE hosting_sites SET active_version = ?, active_deployment_id = ?, status = 'active', updated_at = ? WHERE id = ?")
+        .bind(version, id, now, site.id).run();
+      return json({ deployment: { id, site_id: site.id, kind, status: "active", version, url: new URL("/sites/" + site.slug + "/", url.origin).toString(), created_at: now } }, 201);
+    }
+    if (kind === "docker") {
+      const image = typeof input.image === "string" ? input.image.trim() : "";
+      const cpu = input.cpu_cores === undefined ? 1 : input.cpu_cores;
+      const memory = input.memory_mb === undefined ? 512 : input.memory_mb;
+      const port = input.container_port === undefined ? 3000 : input.container_port;
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{1,180}$/.test(image) || image.includes("..") ||
+          !Number.isInteger(cpu) || cpu < 1 || cpu > 8 ||
+          !Number.isInteger(memory) || memory < 128 || memory > 16384 ||
+          !Number.isInteger(port) || port < 1 || port > 65535) {
+        return json({ error: "Docker deployment requires a valid image, CPU (1-8), memory (128-16384 MiB), and container_port" }, 422);
+      }
+      const config = { image, cpu_cores: cpu, memory_mb: memory, container_port: port };
+      await env.DB.prepare("INSERT INTO hosting_deployments (id, site_id, kind, status, config_json, created_at, updated_at) VALUES (?, ?, 'docker', 'queued', ?, ?, ?)")
+        .bind(id, site.id, JSON.stringify(config), now, now).run();
+      await env.DB.prepare("INSERT INTO provider_jobs (id, deployment_id, workload_kind, payload_json, status, created_at, updated_at) VALUES (?, ?, 'docker', ?, 'queued', ?, ?)")
+        .bind(crypto.randomUUID(), id, JSON.stringify({ type: "hosting.docker", site_id: site.id, deployment_id: id, ...config }), now, now).run();
+      await env.DB.prepare("UPDATE hosting_sites SET status = 'deploying', updated_at = ? WHERE id = ?").bind(now, site.id).run();
+      return json({ deployment: { id, site_id: site.id, kind, status: "queued", created_at: now } }, 202);
+    }
+    return json({ error: "kind must be static or docker" }, 422);
+  }
+
+  if (request.method === "GET" && path === "/v1/hosting/sites") {
+    if (!(await hostingAuthorized(request, env))) return json({ error: "hosting authorization required" }, 401);
+    const rows = await env.DB.prepare("SELECT id, slug, name, status, active_version, active_deployment_id, created_at, updated_at FROM hosting_sites ORDER BY created_at DESC LIMIT 200").all();
+    return json({ sites: rows.results || [] });
+  }
+
+  const claimMatch = path.match(/^\\/v1\\/providers\\/([0-9a-f-]+)\\/jobs\\/claim$/i);
+  if (request.method === "POST" && claimMatch) {
+    const providerId = claimMatch[1];
+    if (!(await providerAuthorized(request, env, providerId))) return json({ error: "invalid provider credentials" }, 401);
+    const provider = await env.DB.prepare("SELECT platform, updated_at FROM providers WHERE id = ?").bind(providerId).first();
+    if (!provider || !["linux", "windows", "darwin"].includes(provider.platform) || Date.now() - Date.parse(provider.updated_at) > 90000) {
+      return json({ error: "provider is not eligible for Docker workloads" }, 409);
+    }
+    const job = await env.DB.prepare("SELECT id, deployment_id, workload_kind, payload_json FROM provider_jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 1").first();
+    if (!job) return json({ job: null });
+    const now = new Date().toISOString();
+    const claimed = await env.DB.prepare("UPDATE provider_jobs SET provider_id = ?, status = 'claimed', claimed_at = ?, updated_at = ? WHERE id = ? AND status = 'queued'")
+      .bind(providerId, now, now, job.id).run();
+    if (!claimed.meta || claimed.meta.changes !== 1) return json({ job: null });
+    return json({ job: { id: job.id, deployment_id: job.deployment_id, kind: job.workload_kind, payload: JSON.parse(job.payload_json), claimed_at: now } });
+  }
+
+  const jobStatusMatch = path.match(/^\\/v1\\/providers\\/([0-9a-f-]+)\\/jobs\\/([0-9a-f-]+)\\/status$/i);
+  if (request.method === "POST" && jobStatusMatch) {
+    const providerId = jobStatusMatch[1], jobId = jobStatusMatch[2];
+    if (!(await providerAuthorized(request, env, providerId))) return json({ error: "invalid provider credentials" }, 401);
+    let input;
+    try { input = await readJSON(request); } catch { return json({ error: "invalid job status payload" }, 400); }
+    if (!["running", "succeeded", "failed"].includes(input.status) || (input.message !== undefined && (typeof input.message !== "string" || input.message.length > 500))) {
+      return json({ error: "status must be running, succeeded or failed; message is limited to 500 characters" }, 422);
+    }
+    const now = new Date().toISOString();
+    const result = await env.DB.prepare("UPDATE provider_jobs SET status = ?, message = ?, updated_at = ? WHERE id = ? AND provider_id = ? AND status IN ('claimed', 'running')")
+      .bind(input.status, input.message || null, now, jobId, providerId).run();
+    if (!result.meta || result.meta.changes !== 1) return json({ error: "claimed job not found" }, 404);
+    await env.DB.prepare("UPDATE hosting_deployments SET status = ?, error_message = ?, updated_at = ? WHERE id = (SELECT deployment_id FROM provider_jobs WHERE id = ?)")
+      .bind(input.status === "succeeded" ? "active" : input.status === "failed" ? "failed" : "deploying", input.status === "failed" ? (input.message || "provider deployment failed") : null, now, jobId).run();
+    return json({ job_id: jobId, status: input.status, updated_at: now });
+  }
+
+  return null;
+}
+
+async function serveStaticSite(request, env, url) {
+  if (!env.HOSTING_ASSETS) return new Response("Static hosting is not configured", { status: 503 });
+  const match = url.pathname.match(/^\\/sites\\/([a-z0-9-]+)(?:\\/(.*))?$/);
+  if (!match) return null;
+  const site = await env.DB.prepare("SELECT id, active_version FROM hosting_sites WHERE slug = ? AND status = 'active'").bind(match[1]).first();
+  if (!site || !site.active_version) return new Response("Site not found", { status: 404 });
+  let filePath = match[2] || "index.html";
+  try { filePath = decodeURIComponent(filePath); } catch { return new Response("Bad path", { status: 400 }); }
+  if (filePath.split("/").some((part) => part === "..")) return new Response("Bad path", { status: 400 });
+  let object = await env.HOSTING_ASSETS.get(site.id + "/" + site.active_version + "/" + filePath);
+  if (!object && !filePath.includes(".")) object = await env.HOSTING_ASSETS.get(site.id + "/" + site.active_version + "/" + filePath.replace(/\\/$/, "") + "/index.html");
+  if (!object) return new Response("Not found", { status: 404 });
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  headers.set("etag", object.httpEtag);
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("cache-control", "public, max-age=60");
+  return new Response(request.method === "HEAD" ? null : object.body, { headers });
+}
+
 async function api(request, env, url) {
   const path = url.pathname;
+  if (path.startsWith("/v1/hosting/") || /\\/jobs\\//.test(path)) {
+    const result = await hostingAPI(request, env, url);
+    if (result) return result;
+  }
   if (request.method === "GET" && path === "/health") {
     return json({ status: "ok", service: "cheesex-control-plane", storage: "d1", timestamp: new Date().toISOString() });
   }
@@ -228,6 +400,10 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
+    if (url.pathname.startsWith("/sites/") && (request.method === "GET" || request.method === "HEAD")) {
+      try { return await serveStaticSite(request, env, url); }
+      catch (error) { return new Response("Static hosting error", { status: 500 }); }
+    }
     if (url.pathname === "/" || url.pathname === "/index.html") {
       return new Response(DASHBOARD, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
     }
