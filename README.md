@@ -123,7 +123,7 @@ Before deploying the updated Worker, apply the D1 migrations from `cloudflare/wo
 
 The agent enrolls once, saves its individual provider token in `~/.config/CheeseX/provider.json` with owner-only permissions, and sends a heartbeat every 30 seconds. On later starts, the saved provider credentials are reused; the bootstrap secret is no longer needed. Use `--interval 45s` to change the heartbeat interval or `--config /path/to/provider.json` to select a separate credentials file.
 
-The provider token grants access to that provider's heartbeat endpoint. Do not share the config file or commit it to Git. Stop the agent with Ctrl+C. The agent reports CPU and memory capacity only; it does not yet receive or execute cloud workloads.
+The provider token grants access to that provider's heartbeat endpoint. The separate `SCHEDULER_TOKEN` is an operator credential for creating, inspecting and releasing reservations; never put it in provider configuration or public client apps. Do not share the config file or commit it to Git. Stop the agent with Ctrl+C. The agent reports CPU and memory capacity only; it does not yet receive or execute cloud workloads.
 
 ## Public Control Plane
 
@@ -156,7 +156,7 @@ Save the returned `provider_token` securely. It is not shown again.
 ## Security boundaries
 
 - The local Go development API binds to loopback only.
-- The public Cloudflare Worker exposes read-only health, service catalog and provider-list endpoints over HTTPS.
+- The public Cloudflare Worker exposes health, service catalog and provider-list endpoints over HTTPS. Scheduler reservation operations are separately protected by the `SCHEDULER_TOKEN` secret.
 - Public provider enrollment remains disabled until the operator configures the `ENROLLMENT_TOKEN` Worker secret.
 - Provider heartbeats require individual bearer tokens; only SHA-256 token hashes are stored in D1.
 - Each enrolled provider receives an individual random token; only its SHA-256 hash is persisted.
