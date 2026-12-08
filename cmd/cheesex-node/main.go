@@ -17,6 +17,7 @@ import (
 
 	"github.com/Reaccionador2Jeje/CheeseX/internal/host"
 	"github.com/Reaccionador2Jeje/CheeseX/internal/httpapi"
+	"github.com/Reaccionador2Jeje/CheeseX/internal/providerclient"
 )
 
 const version = "0.2.0"
@@ -33,6 +34,8 @@ func main() {
 		runDoctor()
 	case "serve":
 		runServer(os.Args[2:])
+	case "connect":
+		runConnect(os.Args[2:])
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -49,13 +52,15 @@ Usage:
   cheesex-node version
   cheesex-node doctor
   cheesex-node serve [--listen 127.0.0.1:9780]
+  cheesex-node connect --name "My provider" --enrollment-token TOKEN
 
 Commands:
   version   Print version and platform
   doctor    Inspect local host capacity
   serve     Start the local API for Docker containers and logical servers
+  connect   Enroll this computer and send capacity heartbeats to CheeseX Cloud
 
-The API is loopback-only. Docker Engine is required for workload operations. Provider enrollment requires CHEESEX_ENROLLMENT_TOKEN.
+The local API is loopback-only. The connect agent makes outbound HTTPS requests only. Docker Engine is required for local workload operations.
 `, version)
 }
 
@@ -99,4 +104,27 @@ func runServer(args []string) {
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("server failed: %v", err)
 	}
+}
+
+func runConnect(args []string) {
+	flags := flag.NewFlagSet("connect", flag.ExitOnError)
+	controlPlane := flags.String("control-plane", "", "CheeseX Control Plane base URL")
+	name := flags.String("name", "", "provider display name (required on first enrollment)")
+	enrollmentToken := flags.String("enrollment-token", os.Getenv("CHEESEX_ENROLLMENT_TOKEN"), "bootstrap enrollment token (or CHEESEX_ENROLLMENT_TOKEN)")
+	interval := flags.Duration("interval", 30*time.Second, "heartbeat interval")
+	config := flags.String("config", "", "provider credentials file path")
+	_ = flags.Parse(args)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	err := providerclient.Run(ctx, providerclient.Options{
+		ControlPlane: *controlPlane,
+		Name: *name,
+		EnrollmentToken: *enrollmentToken,
+		Interval: *interval,
+		ConfigPath: *config,
+	}, log.Printf)
+	if err != nil {
+		log.Fatalf("provider agent stopped: %v", err)
+	}
+	log.Print("CheeseX provider agent stopped")
 }
