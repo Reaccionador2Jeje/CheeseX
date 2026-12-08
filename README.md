@@ -27,7 +27,7 @@ CheeseX is designed as a distributed cloud platform: compute, containers, storag
 - Scheduler selects an enrolled, online provider with a fresh heartbeat and enough free CPU and memory.
 - Service catalog and HTTP API.
 
-The current scheduler creates a **placement plan only**. It does not reserve capacity, deploy containers, mount storage or run remote commands yet.
+The scheduler supports placement previews and **time-limited CPU/RAM reservations**. Reservations are stored in D1, account for existing active reservations, reject Android-only providers for Docker workload placement, and expire automatically for capacity calculations. Reservation creation, inspection and release require the operator-configured `SCHEDULER_TOKEN`. This is still not remote deployment: providers do not yet receive or execute workloads.
 
 ## Architecture
 
@@ -111,7 +111,7 @@ The API listens on `127.0.0.1:9780` by default. Registry data is stored in the u
 
 ## Connect a provider to CheeseX Cloud
 
-Before deploying the updated Worker, apply the provider-platform migration from `cloudflare/worker` with `npx wrangler d1 migrations apply cheesex-control-plane --remote`, then deploy with `npx wrangler deploy`. The provider agent connects outbound to the public Control Plane over HTTPS. It does not open an inbound port and does not expose the local Node API to the Internet.
+Before deploying the updated Worker, apply the D1 migrations from `cloudflare/worker` with `npx wrangler d1 migrations apply cheesex-control-plane --remote`, then deploy with `npx wrangler deploy`. Configure both `ENROLLMENT_TOKEN` and `SCHEDULER_TOKEN` as Worker secrets. Keep the scheduler token private; it authorizes capacity reservation and release. The provider agent connects outbound to the public Control Plane over HTTPS. It does not open an inbound port and does not expose the local Node API to the Internet.
 
 1. Configure the Cloudflare Worker secret `ENROLLMENT_TOKEN` for the Control Plane. Keep this bootstrap secret private.
 2. Enroll and connect this computer. The native agent is installed by NPM, so no Go toolchain or repository clone is needed:
@@ -137,7 +137,10 @@ The provider token grants access to that provider's heartbeat endpoint. Do not s
 - `GET /v1/providers`
 - `POST /v1/providers/enroll` — requires the enrollment bearer token; returns a provider token once.
 - `POST /v1/providers/{id}/heartbeat` — requires that provider's bearer token.
-- `POST /v1/scheduler/plan` — chooses from the persisted provider registry.
+- `POST /v1/scheduler/plan` — placement preview using unreserved capacity.
+- `POST /v1/scheduler/reservations` — creates a time-limited capacity reservation; requires `SCHEDULER_TOKEN`.
+- `GET /v1/scheduler/reservations/{id}` — inspects a reservation; requires `SCHEDULER_TOKEN`.
+- `DELETE /v1/scheduler/reservations/{id}` — releases an active reservation; requires `SCHEDULER_TOKEN`.
 
 Example enrollment request:
 
