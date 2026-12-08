@@ -120,7 +120,7 @@ Save the returned `provider_token` securely. It is not shown again.
 - Provider heartbeats require individual bearer tokens; only SHA-256 token hashes are stored in D1.
 - Each enrolled provider receives an individual random token; only its SHA-256 hash is persisted.
 - Registry files are created with owner-only directory permissions where supported.
-- No remote command execution or automatic workload deployment exists.
+- The local Docker runtime only manages workloads carrying CheeseX ownership labels; it does not expose a general-purpose host shell. Public remote workload dispatch is not enabled yet.
 - Before workload deployment is enabled, CheeseX still needs user identity, fine-grained authorization, quotas, audit logs, and stronger workload isolation. The current public API does not execute workloads or remote commands.
 
 ## License
