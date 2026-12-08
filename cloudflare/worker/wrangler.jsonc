@@ -5,6 +5,9 @@
   "compatibility_date": "2026-12-07",
   "workers_dev": true,
   "observability": { "enabled": true },
+  "r2_buckets": [
+    { "binding": "HOSTING_ASSETS", "bucket_name": "cheesex-hosting-assets" }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
