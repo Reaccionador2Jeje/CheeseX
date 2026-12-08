@@ -18,7 +18,7 @@ CheeseX is designed as a distributed cloud platform: compute, containers, storag
 
 ## Current implementation
 
-- Go-based CheeseX Node for Linux and Windows.
+- Go-based CheeseX Node for Linux, Windows, macOS and Android (Termux on ARM64).
 - Persistent provider registry in Cloudflare D1 for the public Control Plane; JSON registry remains available for the local Go development API.
 - Enrollment protected by a control-plane bootstrap secret.
 - Per-provider random bearer tokens; only token hashes are stored.
@@ -32,7 +32,7 @@ The current scheduler creates a **placement plan only**. It does not reserve cap
 ## Architecture
 
 - **Control plane:** API, provider enrollment, registry, service catalog and scheduler.
-- **Provider nodes:** Linux and Windows agents that report capacity and eventually run explicitly authorized workloads.
+- **Provider nodes:** PC agents and Android Termux agents report capacity; Android providers are currently capacity-reporting nodes, not Docker workload hosts.
 - **Workload layer:** containers, compute services, storage, databases, hosting and private networks.
 - **Dashboard:** public Cloudflare Worker dashboard for service catalog and provider network status.
 
@@ -53,7 +53,7 @@ cheesex-node version
 cheesex-node doctor
 ```
 
-Supported native binaries: Linux x64/ARM64, Windows x64/ARM64 and macOS x64/ARM64. The package postinstall downloads the version-matched release asset; a matching GitHub Release must exist.
+Supported native binaries: Linux x64/ARM64, Windows x64/ARM64, macOS x64/ARM64 and Android ARM64 (Termux). The package postinstall downloads the version-matched release asset; a matching GitHub Release must exist.
 
 Commands currently available:
 
@@ -72,6 +72,21 @@ CHEESEX_API_URL=http://127.0.0.1:9780 cheesex api status
 ```
 
 Run `cheesex update-self` to install the latest published version globally through NPM. This command requires the package to be published and NPM to be available. The CLI is a client for the Control Plane; it does not run workloads locally or bypass provider authorization. The NPM package source lives in `package.json` and `bin/cheesex.js`.
+
+### Android provider (Termux)
+
+On an ARM64 Android device with Termux installed:
+
+```sh
+pkg update && pkg upgrade
+pkg install nodejs-lts
+npm install --global cheesex-cli
+cheesex-node version
+export CHEESEX_ENROLLMENT_TOKEN="YOUR_BOOTSTRAP_SECRET"
+cheesex-node connect --name "my-android-provider"
+```
+
+Keep Termux running and configure Android battery settings to avoid restricting Termux in the background. Android providers remain registered while offline, but contribute compute only while the device is awake and the agent is connected. Docker-based container hosting on Android is not enabled; Android is initially a capacity-reporting provider.
 
 ## Run locally
 
