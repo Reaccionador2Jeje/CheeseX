@@ -38,15 +38,22 @@ The current scheduler creates a **placement plan only**. It does not reserve cap
 
 ## CheeseX CLI (NPM)
 
-The official JavaScript CLI is packaged as `cheesex-cli` and exposes the `cheesex` command. It works on Node.js 20+ and communicates with the CheeseX Control Plane HTTP API.
+The official NPM package is `cheesex-cli`. It installs two commands on Node.js 20+:
 
-Install the published package from the public NPM registry:
+- `cheesex`: JavaScript CLI for the Control Plane and local node API.
+- `cheesex-node`: native Go provider agent, downloaded automatically for the current OS/architecture from the matching GitHub Release and verified with SHA-256.
+
+Install both commands without cloning the repository or installing Go:
 
 ```sh
 npm install --global cheesex-cli
 cheesex --version
 cheesex help
+cheesex-node version
+cheesex-node doctor
 ```
+
+Supported native binaries: Linux x64/ARM64, Windows x64/ARM64 and macOS x64/ARM64. The package postinstall downloads the version-matched release asset; a matching GitHub Release must exist.
 
 Commands currently available:
 
@@ -92,17 +99,11 @@ The API listens on `127.0.0.1:9780` by default. Registry data is stored in the u
 The provider agent connects outbound to the public Control Plane over HTTPS. It does not open an inbound port and does not expose the local Node API to the Internet.
 
 1. Configure the Cloudflare Worker secret `ENROLLMENT_TOKEN` for the Control Plane. Keep this bootstrap secret private.
-2. Build the node agent:
-
-   ```sh
-   go build -o cheesex-node ./cmd/cheesex-node
-   ```
-
-3. Enroll and connect this computer (replace the name with a label you recognize):
+2. Enroll and connect this computer. The native agent is installed by NPM, so no Go toolchain or repository clone is needed:
 
    ```sh
    export CHEESEX_ENROLLMENT_TOKEN="YOUR_BOOTSTRAP_SECRET"
-   ./cheesex-node connect --name "my-linux-provider"
+   cheesex-node connect --name "my-linux-provider"
    ```
 
 The agent enrolls once, saves its individual provider token in `~/.config/CheeseX/provider.json` with owner-only permissions, and sends a heartbeat every 30 seconds. On later starts, the saved provider credentials are reused; the bootstrap secret is no longer needed. Use `--interval 45s` to change the heartbeat interval or `--config /path/to/provider.json` to select a separate credentials file.
