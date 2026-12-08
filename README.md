@@ -58,13 +58,13 @@ cheesex providers list
 cheesex services
 ```
 
-Set `CHEESEX_API_URL` when using a Control Plane other than the local development API:
+CheeseX Public Control Plane is hosted on Cloudflare Workers at `https://cheesex-control-plane.cristopheriguaran-7.workers.dev`. CLI 0.1.1 and newer use this endpoint by default. Override `CHEESEX_API_URL` for a self-hosted or local Control Plane:
 
 ```sh
-CHEESEX_API_URL=https://your-control-plane.example cheesex providers list
+CHEESEX_API_URL=http://127.0.0.1:9780 cheesex api status
 ```
 
-Run `cheesex update-self` to install the latest published version globally through NPM. This command requires the package to be published and NPM to be available. The CLI is a client for the Control Plane; it does not run workloads locally or bypass provider authorization. The NPM package source lives in `package.json` and `bin/cheesex.js`. It is not yet published to NPM.
+Run `cheesex update-self` to install the latest published version globally through NPM. This command requires the package to be published and NPM to be available. The CLI is a client for the Control Plane; it does not run workloads locally or bypass provider authorization. The NPM package source lives in `package.json` and `bin/cheesex.js`.
 
 ## Run locally
 
@@ -87,8 +87,12 @@ On Windows PowerShell, set `$env:CHEESEX_ENROLLMENT_TOKEN` before starting the s
 
 The API listens on `127.0.0.1:9780` by default. Registry data is stored in the user's configuration directory under `CheeseX/registry.json`. Set `CHEESEX_STATE_DIR` to choose another state directory.
 
-## API
+## Public Control Plane
 
+- Dashboard: https://cheesex-control-plane.cristopheriguaran-7.workers.dev/
+- API base: https://cheesex-control-plane.cristopheriguaran-7.workers.dev
+- Persistent provider registry: Cloudflare D1 (`cheesex-control-plane`).
+- Worker source and schema: `cloudflare/worker/`.
 - `GET /health`
 - `GET /v1/node/capacity`
 - `GET /v1/platform/services`
@@ -110,8 +114,10 @@ Save the returned `provider_token` securely. It is not shown again.
 
 ## Security boundaries
 
-- The API binds to loopback only; remote access and public provider enrollment are not enabled.
-- Enrollment is disabled unless `CHEESEX_ENROLLMENT_TOKEN` is configured.
+- The local Go development API binds to loopback only.
+- The public Cloudflare Worker exposes read-only health, service catalog and provider-list endpoints over HTTPS.
+- Public provider enrollment remains disabled until the operator configures the `ENROLLMENT_TOKEN` Worker secret.
+- Provider heartbeats require individual bearer tokens; only SHA-256 token hashes are stored in D1.
 - Each enrolled provider receives an individual random token; only its SHA-256 hash is persisted.
 - Registry files are created with owner-only directory permissions where supported.
 - No remote command execution or automatic workload deployment exists.
