@@ -1,13 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 const cli = new URL("../bin/cheesex.js", import.meta.url);
+const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
 test("prints version", () => {
   const result = spawnSync(process.execPath, [cli.pathname, "--version"], { encoding: "utf8" });
   assert.equal(result.status, 0);
-  assert.equal(result.stdout.trim(), "0.1.2");
+  assert.equal(result.stdout.trim(), packageJson.version);
 });
 
 test("shows help", () => {
