@@ -62,12 +62,12 @@ async function readJSON(request) {
 
 async function listProviders(env) {
   const result = await env.DB.prepare(
-    "SELECT id, name, cpu_total, cpu_available, memory_total_mb, memory_available_mb, created_at, updated_at FROM providers ORDER BY created_at ASC"
+    "SELECT id, name, platform, cpu_total, cpu_available, memory_total_mb, memory_available_mb, created_at, updated_at FROM providers ORDER BY created_at ASC"
   ).all();
   const now = Date.now();
   return (result.results || []).map((p) => {
     const updated = Date.parse(p.updated_at);
-    return { ...p, online: Number.isFinite(updated) && now - updated <= 90000, enrolled: true };
+    const online = Number.isFinite(updated) && now - updated <= 90000;\n    return { ...p, online, state: online ? "online" : "offline", enrolled: true };
   });
 }
 
@@ -106,9 +106,9 @@ async function api(request, env, url) {
     const token = randomToken(32);
     const now = new Date().toISOString();
     await env.DB.prepare(
-      "INSERT INTO providers (id, name, token_hash, cpu_total, cpu_available, memory_total_mb, memory_available_mb, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-    ).bind(id, name, await sha256(token), input.cpu_total, input.cpu_available, input.memory_total_mb, input.memory_available_mb, now, now).run();
-    return json({ provider: { id, name, online: true, enrolled: true, cpu_total: input.cpu_total, cpu_available: input.cpu_available, memory_total_mb: input.memory_total_mb, memory_available_mb: input.memory_available_mb, created_at: now, updated_at: now }, provider_token: token }, 201);
+      "INSERT INTO providers (id, name, platform, token_hash, cpu_total, cpu_available, memory_total_mb, memory_available_mb, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(id, name, platform, await sha256(token), input.cpu_total, input.cpu_available, input.memory_total_mb, input.memory_available_mb, now, now).run();
+    return json({ provider: { id, name, platform, online: true, state: "online", enrolled: true, cpu_total: input.cpu_total, cpu_available: input.cpu_available, memory_total_mb: input.memory_total_mb, memory_available_mb: input.memory_available_mb, created_at: now, updated_at: now }, provider_token: token }, 201);
   }
   const heartbeatMatch = path.match(/^\/v1\/providers\/([0-9a-f-]+)\/heartbeat$/i);
   if (request.method === "POST" && heartbeatMatch) {
@@ -119,8 +119,8 @@ async function api(request, env, url) {
     const tokenHash = await sha256(bearer(request));
     const now = new Date().toISOString();
     const updated = await env.DB.prepare(
-      "UPDATE providers SET cpu_total = ?, cpu_available = ?, memory_total_mb = ?, memory_available_mb = ?, updated_at = ? WHERE id = ? AND token_hash = ?"
-    ).bind(input.cpu_total, input.cpu_available, input.memory_total_mb, input.memory_available_mb, now, id, tokenHash).run();
+      "UPDATE providers SET cpu_total = ?, cpu_available = ?, memory_total_mb = ?, memory_available_mb = ?, platform = ?, updated_at = ? WHERE id = ? AND token_hash = ?"
+    ).bind(input.cpu_total, input.cpu_available, input.memory_total_mb, input.memory_available_mb, ["linux", "windows", "darwin", "android"].includes(input.platform) ? input.platform : "unknown", now, id, tokenHash).run();
     if (!updated.meta || updated.meta.changes !== 1) {
       const exists = await env.DB.prepare("SELECT id FROM providers WHERE id = ?").bind(id).first();
       return exists ? json({ error: "invalid provider token" }, 401) : json({ error: "provider not found" }, 404);
