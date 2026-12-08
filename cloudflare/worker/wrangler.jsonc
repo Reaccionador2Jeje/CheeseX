@@ -9,7 +9,8 @@
     {
       "binding": "DB",
       "database_name": "cheesex-control-plane",
-      "database_id": "3b64ca2d-d155-49f4-b8ba-45e303196641"
+      "database_id": "3b64ca2d-d155-49f4-b8ba-45e303196641",
+      "migrations_dir": "migrations"
     }
   ]
 }
