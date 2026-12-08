@@ -15,7 +15,7 @@ if (!platform || !arch) {
 }
 const binary = path.join(root, "vendor", `cheesex-node-${platform}-${arch}${ext}`);
 try {
-  await access(binary, constants.X_OK);
+  await access(binary, constants.F_OK);
 } catch {
   console.error("CheeseX Node binary is missing. Reinstall with: npm install --global cheesex-cli");
   process.exit(1);
