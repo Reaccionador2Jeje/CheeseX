@@ -4,7 +4,7 @@
   "description": "Official command-line interface for the CheeseX distributed cloud infrastructure",
   "type": "module",
   "bin": {
-    "cheesex": "./bin/cheesex.js"
+    "cheesex": "bin/cheesex.js"
   },
   "files": [
     "bin/",
