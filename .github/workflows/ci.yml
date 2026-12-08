@@ -18,6 +18,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate Cloudflare Worker JavaScript syntax
+        run: node --check cloudflare/worker/src/index.js
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23.x"
