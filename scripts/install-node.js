@@ -34,7 +34,7 @@ try {
   await mkdir(vendorDir, { recursive: true });
   console.log(`CheeseX: downloading native node ${packageJson.version} for ${goos}/${goarch}...`);
   const [binary, checksumFile] = await Promise.all([download(binaryUrl), download(checksumUrl)]);
-  const expected = checksumFile.toString("utf8").trim().split(/\\s+/)[0].toLowerCase();
+  const expected = checksumFile.toString("utf8").trim().split(/\s+/)[0].toLowerCase();
   const actual = createHash("sha256").update(binary).digest("hex");
   if (!/^[a-f0-9]{64}$/.test(expected) || actual !== expected) throw new Error("SHA-256 verification failed.");
   await writeFile(temporary, binary, { mode: 0o755 });
