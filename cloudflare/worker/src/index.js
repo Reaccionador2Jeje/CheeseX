@@ -33,7 +33,14 @@ async function sha256(value) {
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function constantTimeEqual(left, right) {\n  if (left.length !== right.length) return false;\n  let difference = 0;\n  for (let i = 0; i < left.length; i++) difference |= left.charCodeAt(i) ^ right.charCodeAt(i);\n  return difference === 0;\n}\n\nfunction randomToken(bytes = 32) {
+function constantTimeEqual(left, right) {
+  if (left.length !== right.length) return false;
+  let difference = 0;
+  for (let i = 0; i < left.length; i++) difference |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return difference === 0;
+}
+
+function randomToken(bytes = 32) {
   const data = new Uint8Array(bytes);
   crypto.getRandomValues(data);
   return Array.from(data).map((b) => b.toString(16).padStart(2, "0")).join("");
