@@ -87,6 +87,28 @@ On Windows PowerShell, set `$env:CHEESEX_ENROLLMENT_TOKEN` before starting the s
 
 The API listens on `127.0.0.1:9780` by default. Registry data is stored in the user's configuration directory under `CheeseX/registry.json`. Set `CHEESEX_STATE_DIR` to choose another state directory.
 
+## Connect a provider to CheeseX Cloud
+
+The provider agent connects outbound to the public Control Plane over HTTPS. It does not open an inbound port and does not expose the local Node API to the Internet.
+
+1. Configure the Cloudflare Worker secret `ENROLLMENT_TOKEN` for the Control Plane. Keep this bootstrap secret private.
+2. Build the node agent:
+
+   ```sh
+   go build -o cheesex-node ./cmd/cheesex-node
+   ```
+
+3. Enroll and connect this computer (replace the name with a label you recognize):
+
+   ```sh
+   export CHEESEX_ENROLLMENT_TOKEN="YOUR_BOOTSTRAP_SECRET"
+   ./cheesex-node connect --name "my-linux-provider"
+   ```
+
+The agent enrolls once, saves its individual provider token in `~/.config/CheeseX/provider.json` with owner-only permissions, and sends a heartbeat every 30 seconds. On later starts, the saved provider credentials are reused; the bootstrap secret is no longer needed. Use `--interval 45s` to change the heartbeat interval or `--config /path/to/provider.json` to select a separate credentials file.
+
+The provider token grants access to that provider's heartbeat endpoint. Do not share the config file or commit it to Git. Stop the agent with Ctrl+C. The agent reports CPU and memory capacity only; it does not yet receive or execute cloud workloads.
+
 ## Public Control Plane
 
 - Dashboard: https://cheesex-control-plane.cristopheriguaran-7.workers.dev/
