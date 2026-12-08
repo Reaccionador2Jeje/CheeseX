@@ -21,12 +21,14 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Verify npm OIDC-compatible version
+      - name: Install current npm CLI
+        run: npm install --global npm@latest
+      - name: Verify package and OIDC requirements
         run: |
           node --version
           npm --version
-          node -e 'const [major, minor, patch] = process.versions.node.split(".").map(Number); if (major < 22 || (major === 22 && minor < 14)) process.exit(1)'
-          npm --version
+          node -e 'const [major, minor] = process.versions.node.split(".").map(Number); if (major < 22 || (major === 22 && minor < 14)) throw new Error("Node.js 22.14+ is required")'
+          node -e 'const [major, minor, patch] = require("child_process").execSync("npm --version").toString().trim().split(".").map(Number); if (major < 11 || (major === 11 && minor < 5) || (major === 11 && minor === 5 && patch < 1)) throw new Error("npm 11.5.1+ is required for Trusted Publishing")'
           npm test
           npm pack --dry-run
       - name: Publish with npm Trusted Publishing (OIDC)
