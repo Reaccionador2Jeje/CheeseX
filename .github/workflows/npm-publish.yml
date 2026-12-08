@@ -15,15 +15,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Set up Node.js for npm trusted publishing
+        uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
-      - name: Install npm with trusted publishing support
-        run: npm install --global npm@latest
-      - name: Verify package
+          package-manager-cache: false
+      - name: Verify npm OIDC-compatible version
         run: |
+          node --version
+          npm --version
+          node -e 'const [major, minor, patch] = process.versions.node.split(".").map(Number); if (major < 22 || (major === 22 && minor < 14)) process.exit(1)'
+          npm --version
           npm test
           npm pack --dry-run
-      - name: Publish with npm trusted publishing
+      - name: Publish with npm Trusted Publishing (OIDC)
         run: npm publish --access public
