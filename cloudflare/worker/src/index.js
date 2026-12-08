@@ -129,9 +129,21 @@ async function api(request, env, url) {
     }
     return json({ id, online: true, updated_at: now });
   }
-  if (path === "/v1/scheduler/reservations" && request.method === "POST") {
+  if (path === "/v1/scheduler/reservations" && (request.method === "GET" || request.method === "POST")) {
     if (!env.SCHEDULER_TOKEN || !constantTimeEqual(await sha256(bearer(request)), await sha256(env.SCHEDULER_TOKEN))) {
       return json({ error: "scheduler authorization required" }, 401);
+    }
+    if (request.method === "GET") {
+      const requestedLimit = Number(url.searchParams.get("limit") || "100");
+      const limit = Number.isInteger(requestedLimit) ? Math.max(1, Math.min(requestedLimit, 250)) : 100;
+      const rows = await env.DB.prepare(
+        "SELECT r.id, r.provider_id, p.name AS provider_name, p.platform, r.service_id, r.cpu_cores, r.memory_mb, r.status, r.created_at, r.expires_at FROM reservations r JOIN providers p ON p.id = r.provider_id ORDER BY r.created_at DESC LIMIT ?"
+      ).bind(limit).all();
+      const reservations = (rows.results || []).map((r) => ({
+        ...r,
+        status: r.status === "reserved" && Date.parse(r.expires_at) <= Date.now() ? "expired" : r.status
+      }));
+      return json({ reservations, count: reservations.length, limit });
     }
     let input;
     try { input = await readJSON(request); } catch { return json({ error: "invalid reservation request" }, 400); }
@@ -180,10 +192,34 @@ async function api(request, env, url) {
     }
     const providers = await listProviders(env);
     const now = Date.now();
-    const candidates = providers.filter((p) => p.online && p.platform !== "android" && (p.cpu_available - p.reserved_cpu_cores) >= input.cpu_cores && (p.memory_available_mb - p.reserved_memory_mb) >= input.memory_mb);
-    candidates.sort((a, b) => (a.cpu_available * a.memory_available_mb) - (b.cpu_available * b.memory_available_mb));
-    if (!candidates.length) return json({ error: "no eligible provider node has enough available capacity" }, 409);
-    return json({ node_id: candidates[0].id, service_id: input.service_id, cpu_cores: input.cpu_cores, memory_mb: input.memory_mb, reserved_cpu_cores: candidates[0].reserved_cpu_cores, reserved_memory_mb: candidates[0].reserved_memory_mb, created_at: new Date(now).toISOString(), plan_only: true, note: "Placement preview only. Use POST /v1/scheduler/reservations with SCHEDULER_TOKEN to reserve capacity." });
+    const candidates = providers.filter((p) =>
+      p.online &&
+      ["linux", "windows", "darwin"].includes(p.platform) &&
+      (p.cpu_available - p.reserved_cpu_cores) >= input.cpu_cores &&
+      (p.memory_available_mb - p.reserved_memory_mb) >= input.memory_mb
+    );
+    const remainingScore = (p) => {
+      const cpuFree = p.cpu_available - p.reserved_cpu_cores - input.cpu_cores;
+      const memoryFree = p.memory_available_mb - p.reserved_memory_mb - input.memory_mb;
+      return (cpuFree / Math.max(1, p.cpu_total)) + (memoryFree / Math.max(1, p.memory_total_mb));
+    };
+    candidates.sort((a, b) => remainingScore(a) - remainingScore(b));
+    if (!candidates.length) return json({ error: "no online Linux, Windows or macOS provider has enough unreserved capacity" }, 409);
+    const selected = candidates[0];
+    return json({
+      node_id: selected.id,
+      provider: { id: selected.id, name: selected.name, platform: selected.platform },
+      service_id: input.service_id,
+      cpu_cores: input.cpu_cores,
+      memory_mb: input.memory_mb,
+      available_after_plan: {
+        cpu_cores: selected.cpu_available - selected.reserved_cpu_cores - input.cpu_cores,
+        memory_mb: selected.memory_available_mb - selected.reserved_memory_mb - input.memory_mb
+      },
+      created_at: new Date(now).toISOString(),
+      plan_only: true,
+      note: "Placement preview only. Use POST /v1/scheduler/reservations with SCHEDULER_TOKEN to reserve capacity."
+    });
   }
   return json({ error: "not found" }, 404);
 }
