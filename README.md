@@ -111,7 +111,7 @@ The API listens on `127.0.0.1:9780` by default. Registry data is stored in the u
 
 ## Connect a provider to CheeseX Cloud
 
-The provider agent connects outbound to the public Control Plane over HTTPS. It does not open an inbound port and does not expose the local Node API to the Internet.
+Before deploying the updated Worker, apply the provider-platform migration from `cloudflare/worker` with `npx wrangler d1 migrations apply cheesex-control-plane --remote`, then deploy with `npx wrangler deploy`. The provider agent connects outbound to the public Control Plane over HTTPS. It does not open an inbound port and does not expose the local Node API to the Internet.
 
 1. Configure the Cloudflare Worker secret `ENROLLMENT_TOKEN` for the Control Plane. Keep this bootstrap secret private.
 2. Enroll and connect this computer. The native agent is installed by NPM, so no Go toolchain or repository clone is needed:
