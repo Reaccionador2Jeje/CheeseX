@@ -1,6 +1,7 @@
 CREATE TABLE IF NOT EXISTS providers (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
+  platform TEXT NOT NULL DEFAULT 'unknown',
   token_hash TEXT NOT NULL,
   cpu_total INTEGER NOT NULL CHECK (cpu_total > 0),
   cpu_available INTEGER NOT NULL CHECK (cpu_available > 0 AND cpu_available <= cpu_total),
