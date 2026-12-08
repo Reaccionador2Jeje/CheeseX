@@ -34,5 +34,8 @@
     "infrastructure",
     "containers",
     "cli"
-  ]
+  ],
+  "dependencies": {
+    "cheesex-cli": "^0.1.0"
+  }
 }
