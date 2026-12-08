@@ -62,7 +62,7 @@ async function readJSON(request) {
 
 async function listProviders(env) {
   const result = await env.DB.prepare(
-    "SELECT p.id, p.name, p.platform, p.cpu_total, p.cpu_available, p.memory_total_mb, p.memory_available_mb, p.created_at, p.updated_at, COALESCE((SELECT SUM(r.cpu_cores) FROM reservations r WHERE r.provider_id = p.id AND r.status = 'reserved' AND r.expires_at > datetime('now')), 0) AS reserved_cpu_cores, COALESCE((SELECT SUM(r.memory_mb) FROM reservations r WHERE r.provider_id = p.id AND r.status = 'reserved' AND r.expires_at > datetime('now')), 0) AS reserved_memory_mb FROM providers p ORDER BY p.created_at ASC"
+    "SELECT p.id, p.name, p.platform, p.cpu_total, p.cpu_available, p.memory_total_mb, p.memory_available_mb, p.created_at, p.updated_at, COALESCE((SELECT SUM(r.cpu_cores) FROM reservations r WHERE r.provider_id = p.id AND r.status = 'reserved' AND datetime(r.expires_at) > datetime('now')), 0) AS reserved_cpu_cores, COALESCE((SELECT SUM(r.memory_mb) FROM reservations r WHERE r.provider_id = p.id AND r.status = 'reserved' AND datetime(r.expires_at) > datetime('now')), 0) AS reserved_memory_mb FROM providers p ORDER BY p.created_at ASC"
   ).all();
   const now = Date.now();
   return (result.results || []).map((p) => {
@@ -143,7 +143,7 @@ async function api(request, env, url) {
       return json({ error: "service_id, cpu_cores, memory_mb and ttl_seconds must be valid positive values (TTL 60-86400 seconds)" }, 422);
     }
     const providers = await listProviders(env);
-    const eligible = providers.filter((p) => p.online && p.platform !== "android" && p.cpu_available - p.reserved_cpu_cores >= cpu && p.memory_available_mb - p.reserved_memory_mb >= memory);
+    const eligible = providers.filter((p) => p.online && ["linux", "windows", "darwin"].includes(p.platform) && p.cpu_available - p.reserved_cpu_cores >= cpu && p.memory_available_mb - p.reserved_memory_mb >= memory);
     eligible.sort((a, b) => (a.cpu_available - a.reserved_cpu_cores) * (a.memory_available_mb - a.reserved_memory_mb) - (b.cpu_available - b.reserved_cpu_cores) * (b.memory_available_mb - b.reserved_memory_mb));
     if (!eligible.length) return json({ error: "no online workload-capable provider has enough unreserved capacity" }, 409);
     const reservationId = crypto.randomUUID();
@@ -151,7 +151,7 @@ async function api(request, env, url) {
     const expiresAt = new Date(now.getTime() + ttl * 1000).toISOString();
     const createdAt = now.toISOString();
     const result = await env.DB.prepare(
-      "INSERT INTO reservations (id, provider_id, service_id, cpu_cores, memory_mb, status, created_at, expires_at) SELECT ?, p.id, ?, ?, ?, 'reserved', ?, ? FROM providers p WHERE p.id = ? AND p.platform IN ('linux', 'windows', 'darwin') AND datetime(p.updated_at) >= datetime('now', '-90 seconds') AND p.cpu_available - COALESCE((SELECT SUM(r.cpu_cores) FROM reservations r WHERE r.provider_id = p.id AND r.status = 'reserved' AND r.expires_at > datetime('now')), 0) >= ? AND p.memory_available_mb - COALESCE((SELECT SUM(r.memory_mb) FROM reservations r WHERE r.provider_id = p.id AND r.status = 'reserved' AND r.expires_at > datetime('now')), 0) >= ?"
+      "INSERT INTO reservations (id, provider_id, service_id, cpu_cores, memory_mb, status, created_at, expires_at) SELECT ?, p.id, ?, ?, ?, 'reserved', ?, ? FROM providers p WHERE p.id = ? AND p.platform IN ('linux', 'windows', 'darwin') AND datetime(p.updated_at) >= datetime('now', '-90 seconds') AND p.cpu_available - COALESCE((SELECT SUM(r.cpu_cores) FROM reservations r WHERE r.provider_id = p.id AND r.status = 'reserved' AND datetime(r.expires_at) > datetime('now')), 0) >= ? AND p.memory_available_mb - COALESCE((SELECT SUM(r.memory_mb) FROM reservations r WHERE r.provider_id = p.id AND r.status = 'reserved' AND datetime(r.expires_at) > datetime('now')), 0) >= ?"
     ).bind(reservationId, serviceId, cpu, memory, createdAt, expiresAt, eligible[0].id, cpu, memory).run();
     if (!result.meta || result.meta.changes !== 1) return json({ error: "capacity changed during reservation; request a new placement" }, 409);
     return json({ reservation: { id: reservationId, provider_id: eligible[0].id, service_id: serviceId, cpu_cores: cpu, memory_mb: memory, status: "reserved", created_at: createdAt, expires_at: expiresAt } }, 201);
