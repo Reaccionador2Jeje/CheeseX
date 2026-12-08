@@ -1,13 +1,15 @@
 {
   "name": "cheesex-cli",
-  "version": "0.1.2",
-  "description": "Official command-line interface for the CheeseX distributed cloud infrastructure",
+  "version": "0.1.3",
+  "description": "Official CLI and native provider node installer for the CheeseX distributed cloud infrastructure",
   "type": "module",
   "bin": {
-    "cheesex": "bin/cheesex.js"
+    "cheesex": "bin/cheesex.js",
+    "cheesex-node": "bin/cheesex-node.js"
   },
   "files": [
     "bin/",
+    "scripts/",
     "README.md",
     "LICENSE"
   ],
@@ -15,6 +17,7 @@
     "node": ">=20"
   },
   "scripts": {
+    "postinstall": "node scripts/install-node.js",
     "test": "node --test",
     "pack:check": "npm pack --dry-run"
   },
@@ -33,9 +36,7 @@
     "distributed",
     "infrastructure",
     "containers",
-    "cli"
-  ],
-  "dependencies": {
-    "cheesex-cli": "^0.1.0"
-  }
+    "cli",
+    "provider-node"
+  ]
 }
