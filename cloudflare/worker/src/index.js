@@ -101,13 +101,14 @@ async function api(request, env, url) {
     let input;
     try { input = await readJSON(request); } catch { return json({ error: "invalid JSON payload" }, 400); }
     const name = typeof input.name === "string" ? input.name.trim().slice(0, 80) : "";
+    const platform = ["linux", "windows", "darwin", "android"].includes(input.platform) ? input.platform : "unknown";
     if (!name || !validCapacity(input)) return json({ error: "provider name and valid positive CPU/memory capacity are required" }, 422);
     const id = crypto.randomUUID();
     const token = randomToken(32);
     const now = new Date().toISOString();
     await env.DB.prepare(
       "INSERT INTO providers (id, name, platform, token_hash, cpu_total, cpu_available, memory_total_mb, memory_available_mb, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-    ).bind(id, name, platform, await sha256(token), input.cpu_total, input.cpu_available, input.memory_total_mb, input.memory_available_mb, now, now).run();
+    ).bind(id, name, ["linux", "windows", "darwin", "android"].includes(input.platform) ? input.platform : "unknown", await sha256(token), input.cpu_total, input.cpu_available, input.memory_total_mb, input.memory_available_mb, now, now).run();
     return json({ provider: { id, name, platform, online: true, state: "online", enrolled: true, cpu_total: input.cpu_total, cpu_available: input.cpu_available, memory_total_mb: input.memory_total_mb, memory_available_mb: input.memory_available_mb, created_at: now, updated_at: now }, provider_token: token }, 201);
   }
   const heartbeatMatch = path.match(/^\/v1\/providers\/([0-9a-f-]+)\/heartbeat$/i);
