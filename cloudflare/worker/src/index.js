@@ -1,6 +1,6 @@
 const corsHeaders = {
   "access-control-allow-origin": "*",
-  "access-control-allow-methods": "GET,POST,OPTIONS",
+  "access-control-allow-methods": "GET,POST,PUT,OPTIONS",
   "access-control-allow-headers": "Authorization,Content-Type",
   "access-control-max-age": "86400"
 };
@@ -110,7 +110,7 @@ async function hostingAPI(request, env, url) {
     return json({ site: { id, slug, name, status: "created", created_at: now } }, 201);
   }
 
-  const uploadMatch = path.match(/^\\/v1\\/hosting\\/sites\\/([0-9a-f-]+)\\/files\\/(.+)$/i);
+  const uploadMatch = path.match(/^\/v1\/hosting\/sites\/([0-9a-f-]+)\/files\/(.+)$/i);
   if (request.method === "PUT" && uploadMatch) {
     if (!(await hostingAuthorized(request, env))) return json({ error: "hosting authorization required" }, 401);
     if (!env.HOSTING_ASSETS) return json({ error: "static hosting storage is not configured; bind the HOSTING_ASSETS R2 bucket" }, 503);
@@ -132,7 +132,7 @@ async function hostingAPI(request, env, url) {
     return json({ uploaded: true, site_id: site.id, version, path: filePath, bytes: bytes.byteLength }, 201);
   }
 
-  const deployMatch = path.match(/^\\/v1\\/hosting\\/sites\\/([0-9a-f-]+)\\/deployments$/i);
+  const deployMatch = path.match(/^\/v1\/hosting\/sites\/([0-9a-f-]+)\/deployments$/i);
   if (request.method === "POST" && deployMatch) {
     if (!(await hostingAuthorized(request, env))) return json({ error: "hosting authorization required" }, 401);
     let input;
@@ -182,7 +182,7 @@ async function hostingAPI(request, env, url) {
     return json({ sites: rows.results || [] });
   }
 
-  const claimMatch = path.match(/^\\/v1\\/providers\\/([0-9a-f-]+)\\/jobs\\/claim$/i);
+  const claimMatch = path.match(/^\/v1\/providers\/([0-9a-f-]+)\/jobs\/claim$/i);
   if (request.method === "POST" && claimMatch) {
     const providerId = claimMatch[1];
     if (!(await providerAuthorized(request, env, providerId))) return json({ error: "invalid provider credentials" }, 401);
@@ -199,7 +199,7 @@ async function hostingAPI(request, env, url) {
     return json({ job: { id: job.id, deployment_id: job.deployment_id, kind: job.workload_kind, payload: JSON.parse(job.payload_json), claimed_at: now } });
   }
 
-  const jobStatusMatch = path.match(/^\\/v1\\/providers\\/([0-9a-f-]+)\\/jobs\\/([0-9a-f-]+)\\/status$/i);
+  const jobStatusMatch = path.match(/^\/v1\/providers\/([0-9a-f-]+)\/jobs\/([0-9a-f-]+)\/status$/i);
   if (request.method === "POST" && jobStatusMatch) {
     const providerId = jobStatusMatch[1], jobId = jobStatusMatch[2];
     if (!(await providerAuthorized(request, env, providerId))) return json({ error: "invalid provider credentials" }, 401);
@@ -222,7 +222,7 @@ async function hostingAPI(request, env, url) {
 
 async function serveStaticSite(request, env, url) {
   if (!env.HOSTING_ASSETS) return new Response("Static hosting is not configured", { status: 503 });
-  const match = url.pathname.match(/^\\/sites\\/([a-z0-9-]+)(?:\\/(.*))?$/);
+  const match = url.pathname.match(/^\/sites\/([a-z0-9-]+)(?:\/(.*))?$/);
   if (!match) return null;
   const site = await env.DB.prepare("SELECT id, active_version FROM hosting_sites WHERE slug = ? AND status = 'active'").bind(match[1]).first();
   if (!site || !site.active_version) return new Response("Site not found", { status: 404 });
@@ -230,7 +230,7 @@ async function serveStaticSite(request, env, url) {
   try { filePath = decodeURIComponent(filePath); } catch { return new Response("Bad path", { status: 400 }); }
   if (filePath.split("/").some((part) => part === "..")) return new Response("Bad path", { status: 400 });
   let object = await env.HOSTING_ASSETS.get(site.id + "/" + site.active_version + "/" + filePath);
-  if (!object && !filePath.includes(".")) object = await env.HOSTING_ASSETS.get(site.id + "/" + site.active_version + "/" + filePath.replace(/\\/$/, "") + "/index.html");
+  if (!object && !filePath.includes(".")) object = await env.HOSTING_ASSETS.get(site.id + "/" + site.active_version + "/" + filePath.replace(/\/$/, "") + "/index.html");
   if (!object) return new Response("Not found", { status: 404 });
   const headers = new Headers();
   object.writeHttpMetadata(headers);
@@ -242,7 +242,7 @@ async function serveStaticSite(request, env, url) {
 
 async function api(request, env, url) {
   const path = url.pathname;
-  if (path.startsWith("/v1/hosting/") || /\\/jobs\\//.test(path)) {
+  if (path.startsWith("/v1/hosting/") || /\/jobs\//.test(path)) {
     const result = await hostingAPI(request, env, url);
     if (result) return result;
   }
