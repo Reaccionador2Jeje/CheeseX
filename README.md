@@ -19,7 +19,7 @@ CheeseX is designed as a distributed cloud platform: compute, containers, storag
 ## Current implementation
 
 - Go-based CheeseX Node for Linux and Windows.
-- Persistent provider registry stored as JSON on the control-plane host.
+- Persistent provider registry in Cloudflare D1 for the public Control Plane; JSON registry remains available for the local Go development API.
 - Enrollment protected by a control-plane bootstrap secret.
 - Per-provider random bearer tokens; only token hashes are stored.
 - Heartbeats update CPU and memory capacity.
@@ -34,13 +34,13 @@ The current scheduler creates a **placement plan only**. It does not reserve cap
 - **Control plane:** API, provider enrollment, registry, service catalog and scheduler.
 - **Provider nodes:** Linux and Windows agents that report capacity and eventually run explicitly authorized workloads.
 - **Workload layer:** containers, compute services, storage, databases, hosting and private networks.
-- **Dashboard:** future user and provider interface.
+- **Dashboard:** public Cloudflare Worker dashboard for service catalog and provider network status.
 
 ## CheeseX CLI (NPM)
 
 The official JavaScript CLI is packaged as `cheesex-cli` and exposes the `cheesex` command. It works on Node.js 20+ and communicates with the CheeseX Control Plane HTTP API.
 
-After the package is published to the public NPM registry:
+Install the published package from the public NPM registry:
 
 ```sh
 npm install --global cheesex-cli
@@ -121,7 +121,7 @@ Save the returned `provider_token` securely. It is not shown again.
 - Each enrolled provider receives an individual random token; only its SHA-256 hash is persisted.
 - Registry files are created with owner-only directory permissions where supported.
 - No remote command execution or automatic workload deployment exists.
-- A future public control plane must add TLS, user identity, authorization, quotas, audit logs and workload isolation before it accepts internet traffic.
+- Before workload deployment is enabled, CheeseX still needs user identity, fine-grained authorization, quotas, audit logs, and stronger workload isolation. The current public API does not execute workloads or remote commands.
 
 ## License
 
