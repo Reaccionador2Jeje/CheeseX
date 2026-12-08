@@ -139,6 +139,7 @@ The provider token grants access to that provider's heartbeat endpoint. The sepa
 - `POST /v1/providers/{id}/heartbeat` — requires that provider's bearer token.
 - `POST /v1/scheduler/plan` — placement preview using unreserved capacity.
 - `POST /v1/scheduler/reservations` — creates a time-limited capacity reservation; requires `SCHEDULER_TOKEN`.
+- `GET /v1/scheduler/reservations?limit=100` — lists recent reservations (maximum 250); requires `SCHEDULER_TOKEN`.
 - `GET /v1/scheduler/reservations/{id}` — inspects a reservation; requires `SCHEDULER_TOKEN`.
 - `DELETE /v1/scheduler/reservations/{id}` — releases an active reservation; requires `SCHEDULER_TOKEN`.
 
