@@ -125,7 +125,8 @@ func collectPayload() (capacityPayload, error) {
 	available := c.MemoryFree / (1024 * 1024)
 	if total == 0 || available == 0 { return capacityPayload{}, errors.New("host reported insufficient memory capacity") }
 	if available > total { available = total }
-	platform := runtime.GOOS\n\treturn capacityPayload{CPUTotal:c.CPUs, CPUAvailable:c.CPUs, MemoryTotalMB:total, MemoryAvailableMB:available, Platform:platform}, nil
+	platform := runtime.GOOS
+	return capacityPayload{CPUTotal:c.CPUs, CPUAvailable:c.CPUs, MemoryTotalMB:total, MemoryAvailableMB:available, Platform:platform}, nil
 }
 
 func payloadWithName(name string, p capacityPayload) map[string]any {
