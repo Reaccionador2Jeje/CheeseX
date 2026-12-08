@@ -5,10 +5,11 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const packageJson = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
-const platformMap = { linux: "linux", win32: "windows", darwin: "darwin" };
+const isTermux = process.platform === "android" || Boolean(process.env.TERMUX_VERSION || process.env.PREFIX?.includes("com.termux"));
+const platformMap = { linux: isTermux ? "android" : "linux", win32: "windows", darwin: "darwin", android: "android" };
 const archMap = { x64: "amd64", arm64: "arm64" };
 const goos = platformMap[process.platform];
-const goarch = archMap[process.arch};
+const goarch = archMap[process.arch];
 
 if (!goos || !goarch) {
   console.error(`CheeseX Node does not provide a binary for ${process.platform}/${process.arch} yet.`);
