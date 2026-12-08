@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(await readFile(path.join(packageRoot, "package.json"), "utf8"));
 const args = process.argv.slice(2);
-const apiBase = (process.env.CHEESEX_API_URL || "http://127.0.0.1:9780").replace(/\/$/, "");
+const apiBase = (process.env.CHEESEX_API_URL || "https://cheesex-control-plane.cristopheriguaran-7.workers.dev").replace(/\/$/, "");
 
 function help() {
   console.log(`CheeseX CLI ${pkg.version}
