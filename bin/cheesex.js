@@ -25,7 +25,7 @@ Commands:
   services                 List available CheeseX cloud services
 
 Configuration:
-  CHEESEX_API_URL          Control Plane URL (default: http://127.0.0.1:9780)
+  CHEESEX_API_URL          Control Plane URL (default: https://cheesex-control-plane.cristopheriguaran-7.workers.dev)
 
 Examples:
   CHEESEX_API_URL=https://cloud.example.com cheesex providers list
