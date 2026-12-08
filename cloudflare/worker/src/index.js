@@ -33,7 +33,7 @@ async function sha256(value) {
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function randomToken(bytes = 32) {
+function constantTimeEqual(left, right) {\n  if (left.length !== right.length) return false;\n  let difference = 0;\n  for (let i = 0; i < left.length; i++) difference |= left.charCodeAt(i) ^ right.charCodeAt(i);\n  return difference === 0;\n}\n\nfunction randomToken(bytes = 32) {
   const data = new Uint8Array(bytes);
   crypto.getRandomValues(data);
   return Array.from(data).map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -88,7 +88,7 @@ async function api(request, env, url) {
   if (request.method === "POST" && path === "/v1/providers/enroll") {
     if (!env.ENROLLMENT_TOKEN) return json({ error: "provider enrollment is disabled; configure the ENROLLMENT_TOKEN Worker secret" }, 503);
     const supplied = bearer(request);
-    if (!supplied || (await sha256(supplied)) !== (await sha256(env.ENROLLMENT_TOKEN))) {
+    if (!supplied || !constantTimeEqual(await sha256(supplied), await sha256(env.ENROLLMENT_TOKEN))) {
       return json({ error: "invalid enrollment credentials" }, 401);
     }
     let input;
