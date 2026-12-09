@@ -110,8 +110,7 @@ async function hostingAPI(request, env, url) {
     return json({ site: { id, slug, name, status: "created", created_at: now } }, 201);
   }
 
-  const uploadMatch = path.match(/^\\/v1\\/hosting\\/sites\\/([0-9a-f-]+)\\/files\\/(.+)$/i);
-  if (request.method === "PUT" && uploadMatch) {
+  if (request.method === "PUT" && path.startsWith("/v1/hosting/sites/")) {
     return json({
       error: "Static assets are stored directly on CheeseX provider nodes. Upload to the node's /v1/storage/sites/<slug>/versions/<version>/<file> endpoint.",
       code: "NODE_STORAGE_REQUIRED"
@@ -202,8 +201,7 @@ async function hostingAPI(request, env, url) {
 }
 
 async function serveStaticSite(request, env, url) {
-  const match = url.pathname.match(/^\\/sites\\/([a-z0-9-]+)(?:\\/(.*))?$/);
-  if (!match) return null;
+  if (!url.pathname.startsWith("/sites/")) return null;
   return new Response(
     "This site is not served by the Control Plane. Static content is served directly from the provider's CheeseX Node Storage endpoint.",
     { status: 410, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } }
