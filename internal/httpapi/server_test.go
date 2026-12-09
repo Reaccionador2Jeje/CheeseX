@@ -103,7 +103,9 @@ func TestStorageUploadRequiresToken(t *testing.T) {
 }
 
 func TestPublicHostingListenerDoesNotExposeAdminAPI(t *testing.T) {
-	handler := NewPublicHosting()
+	localStorage, err := storage.Open(filepath.Join(t.TempDir(), "public-sites"), maxStaticFileBytes)
+	if err != nil { t.Fatal(err) }
+	handler := NewPublicHostingWithStore(localStorage)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/providers", nil))
 	if response.Code != http.StatusNotFound {
