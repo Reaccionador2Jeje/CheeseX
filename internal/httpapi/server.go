@@ -181,12 +181,12 @@ func NewWithRegistryAndStorage(store *registry.Store, enrollmentToken, storageTo
 // NewPublicHosting exposes only published static files. It deliberately does
 // not expose the node administration, provider registry, or Docker APIs.
 func NewPublicHosting() http.Handler {
+	store := openStorage(defaultStorageDir())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		store := openStorage(defaultStorageDir())
 		store.ServeHTTP(w, r)
 	})
 }
