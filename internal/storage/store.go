@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"time"
 )
 
 var (
@@ -54,20 +53,31 @@ func (s *Store) Put(site, version, relative string, src io.Reader) (int64, error
 	if err != nil {
 		return 0, err
 	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	directory := filepath.Join(s.root, site, version, filepath.Dir(filepath.FromSlash(clean)))
+	siteDir := filepath.Join(s.root, site)
+	versionDir := filepath.Join(siteDir, version)
+	if err := os.MkdirAll(versionDir, 0700); err != nil {
+		return 0, fmt.Errorf("create version directory: %w", err)
+	}
+	if err := rejectSymlink(siteDir); err != nil {
+		return 0, err
+	}
+	if err := rejectSymlink(versionDir); err != nil {
+		return 0, err
+	}
+
+	directory := filepath.Join(versionDir, filepath.Dir(filepath.FromSlash(clean)))
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return 0, fmt.Errorf("create site directory: %w", err)
 	}
-	if err := s.ensureInsideRoot(directory); err != nil {
+	if err := ensureWithin(directory, versionDir); err != nil {
 		return 0, err
 	}
 	target := filepath.Join(directory, filepath.Base(filepath.FromSlash(clean)))
-	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return 0, ErrInvalidPath
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := rejectSymlink(target); err != nil {
 		return 0, err
 	}
 
@@ -97,7 +107,7 @@ func (s *Store) Put(site, version, relative string, src io.Reader) (int64, error
 	if err := tmp.Close(); err != nil {
 		return 0, err
 	}
-	if err := os.Rename(tmpName, target); err != nil {
+	if err := replaceFile(tmpName, target); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -110,18 +120,22 @@ func (s *Store) Publish(site, version string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	index := filepath.Join(s.root, site, version, "index.html")
-	resolved, err := filepath.EvalSymlinks(index)
+	siteDir := filepath.Join(s.root, site)
+	versionDir := filepath.Join(siteDir, version)
+	if err := rejectSymlink(siteDir); err != nil { return err }
+	if err := rejectSymlink(versionDir); err != nil { return err }
+	index := filepath.Join(versionDir, "index.html")
+	if err := ensureWithin(index, versionDir); err != nil {
+		if errors.Is(err, os.ErrNotExist) { return ErrIndexMissing }
+		return err
+	}
+	info, err := os.Stat(index)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) { return ErrIndexMissing }
 		return err
 	}
-	if err := s.ensureInsideRoot(resolved); err != nil { return err }
-	info, err := os.Stat(resolved)
-	if err != nil { return err }
 	if !info.Mode().IsRegular() { return ErrIndexMissing }
 
-	siteDir := filepath.Join(s.root, site)
 	tmp, err := os.CreateTemp(siteDir, ".active-version-*")
 	if err != nil { return err }
 	name := tmp.Name()
@@ -130,12 +144,16 @@ func (s *Store) Publish(site, version string) error {
 	if _, err := io.WriteString(tmp, version+"\n"); err != nil { _ = tmp.Close(); return err }
 	if err := tmp.Sync(); err != nil { _ = tmp.Close(); return err }
 	if err := tmp.Close(); err != nil { return err }
-	return os.Rename(name, filepath.Join(siteDir, ".active-version"))
+	return replaceFile(name, filepath.Join(siteDir, ".active-version"))
 }
 
 func (s *Store) ActiveVersion(site string) (string, error) {
 	if !validSite(site) { return "", ErrInvalidPath }
-	data, err := os.ReadFile(filepath.Join(s.root, site, ".active-version"))
+	siteDir := filepath.Join(s.root, site)
+	if err := rejectSymlink(siteDir); err != nil { return "", err }
+	activeFile := filepath.Join(siteDir, ".active-version")
+	if err := rejectSymlink(activeFile); err != nil { return "", err }
+	data, err := os.ReadFile(activeFile)
 	if err != nil { return "", err }
 	version := strings.TrimSpace(string(data))
 	if !validVersion(version) { return "", ErrInvalidPath }
@@ -170,60 +188,77 @@ func (s *Store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	file := filepath.Join(s.root, site, version, filepath.FromSlash(clean))
-	resolved, err := filepath.EvalSymlinks(file)
-	if err != nil {
+	versionDir := filepath.Join(s.root, site, version)
+	if err := rejectSymlink(versionDir); err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	if err := s.ensureInsideRoot(resolved); err != nil {
+	file := filepath.Join(versionDir, filepath.FromSlash(clean))
+	if err := ensureWithin(file, versionDir); err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	info, err := os.Stat(resolved)
+	info, err := os.Stat(file)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	if info.IsDir() {
 		file = filepath.Join(file, "index.html")
-		resolved, err = filepath.EvalSymlinks(file)
-		if err != nil || s.ensureInsideRoot(resolved) != nil {
+		if err := ensureWithin(file, versionDir); err != nil {
 			http.NotFound(w, r)
 			return
 		}
-		info, err = os.Stat(resolved)
+		info, err = os.Stat(file)
 		if err != nil { http.NotFound(w, r); return }
 	}
 	if !info.Mode().IsRegular() {
 		http.NotFound(w, r)
 		return
 	}
-	handle, err := os.Open(resolved)
+	handle, err := os.Open(file)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer handle.Close()
 
-	contentType := mime.TypeByExtension(filepath.Ext(resolved))
+	contentType := mime.TypeByExtension(filepath.Ext(file))
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=60")
-	http.ServeContent(w, r, path.Base(resolved), info.ModTime(), handle)
+	http.ServeContent(w, r, path.Base(file), info.ModTime(), handle)
 }
 
-func (s *Store) ensureInsideRoot(candidate string) error {
-	resolved, err := filepath.EvalSymlinks(candidate)
+func ensureWithin(candidate, base string) error {
+	resolvedBase, err := filepath.EvalSymlinks(base)
 	if err != nil { return err }
-	relative, err := filepath.Rel(s.root, resolved)
+	resolvedCandidate, err := filepath.EvalSymlinks(candidate)
+	if err != nil { return err }
+	relative, err := filepath.Rel(resolvedBase, resolvedCandidate)
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 		return ErrInvalidPath
 	}
 	return nil
+}
+
+func rejectSymlink(filePath string) error {
+	info, err := os.Lstat(filePath)
+	if errors.Is(err, os.ErrNotExist) { return nil }
+	if err != nil { return err }
+	if info.Mode()&os.ModeSymlink != 0 { return ErrInvalidPath }
+	return nil
+}
+
+func replaceFile(source, destination string) error {
+	if err := os.Rename(source, destination); err == nil { return nil }
+	// Windows does not replace an existing destination in all cases.
+	if _, err := os.Stat(destination); err != nil { return os.Rename(source, destination) }
+	if err := os.Remove(destination); err != nil { return err }
+	return os.Rename(source, destination)
 }
 
 func validSite(site string) bool { return slugPattern.MatchString(site) }
@@ -244,5 +279,3 @@ func cleanRelative(value string) (string, error) {
 	}
 	return clean, nil
 }
-
-var _ = time.Time{}
