@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -137,6 +138,7 @@ func NewWithRegistryAndStorage(store *registry.Store, enrollmentToken, storageTo
 		if err != nil {
 			status := http.StatusUnprocessableEntity
 			if errors.Is(err, storage.ErrTooLarge) { status = http.StatusRequestEntityTooLarge }
+			if errors.Is(err, storage.ErrQuotaExceeded) { status = http.StatusInsufficientStorage }
 			writeJSON(w, status, map[string]string{"error": err.Error()})
 			return
 		}
@@ -200,7 +202,15 @@ func defaultStorageDir() string {
 }
 
 func openStorage(root string) *storage.Store {
-	store, err := storage.Open(root, maxStaticFileBytes)
+	maxStorageBytes := int64(10 << 30)
+	if configured := os.Getenv("CHEESEX_STORAGE_MAX_BYTES"); configured != "" {
+		parsed, err := strconv.ParseInt(configured, 10, 64)
+		if err != nil || parsed <= 0 {
+			panic("CHEESEX_STORAGE_MAX_BYTES must be a positive integer")
+		}
+		maxStorageBytes = parsed
+	}
+	store, err := storage.OpenWithLimits(root, maxStaticFileBytes, maxStorageBytes)
 	if err != nil { panic("initialize CheeseX local storage: " + err.Error()) }
 	return store
 }
