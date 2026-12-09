@@ -21,21 +21,27 @@ var (
 	ErrInvalidPath = errors.New("invalid storage path")
 	ErrTooLarge = errors.New("file exceeds the configured per-file limit")
 	ErrIndexMissing = errors.New("index.html is required before publishing")
+	ErrQuotaExceeded = errors.New("provider storage quota exceeded")
 )
 
 type Store struct {
 	root string
 	maxFileBytes int64
+	maxStorageBytes int64
+	usedBytes int64
 	mu sync.RWMutex
 }
 
 func Open(root string, maxFileBytes int64) (*Store, error) {
+	return OpenWithLimits(root, maxFileBytes, 10<<30)
+}
+
+func OpenWithLimits(root string, maxFileBytes, maxStorageBytes int64) (*Store, error) {
 	if strings.TrimSpace(root) == "" {
 		return nil, errors.New("storage root is required")
 	}
-	if maxFileBytes <= 0 {
-		maxFileBytes = 10 << 20
-	}
+	if maxFileBytes <= 0 { maxFileBytes = 10 << 20 }
+	if maxStorageBytes <= 0 { maxStorageBytes = 10 << 30 }
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, fmt.Errorf("create storage root: %w", err)
 	}
@@ -43,7 +49,23 @@ func Open(root string, maxFileBytes int64) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve storage root: %w", err)
 	}
-	return &Store{root: resolved, maxFileBytes: maxFileBytes}, nil
+	used, err := diskUsage(resolved)
+	if err != nil { return nil, fmt.Errorf("inspect provider storage usage: %w", err) }
+	return &Store{root: resolved, maxFileBytes: maxFileBytes, maxStorageBytes: maxStorageBytes, usedBytes: used}, nil
+}
+
+func diskUsage(root string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil { return walkErr }
+		if entry.Type()&os.ModeSymlink != 0 { return nil }
+		if entry.IsDir() { return nil }
+		info, err := entry.Info()
+		if err != nil { return err }
+		if info.Mode().IsRegular() { total += info.Size() }
+		return nil
+	})
+	return total, err
 }
 
 func (s *Store) Put(site, version, relative string, src io.Reader) (int64, error) {
@@ -120,9 +142,19 @@ func (s *Store) Put(site, version, relative string, src io.Reader) (int64, error
 	if err := tmp.Close(); err != nil {
 		return 0, err
 	}
+	previousSize := int64(0)
+	if existing, err := os.Stat(target); err == nil && existing.Mode().IsRegular() {
+		previousSize = existing.Size()
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	}
+	if s.usedBytes-previousSize+n > s.maxStorageBytes {
+		return 0, ErrQuotaExceeded
+	}
 	if err := replaceFile(tmpName, target); err != nil {
 		return 0, err
 	}
+	s.usedBytes = s.usedBytes - previousSize + n
 	return n, nil
 }
 
