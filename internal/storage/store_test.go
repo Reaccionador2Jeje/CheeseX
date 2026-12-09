@@ -58,3 +58,16 @@ func TestServeDoesNotFollowEscapingSymlink(t *testing.T) {
 	store.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/sites/demo/secret.txt", nil))
 	if response.Code != http.StatusNotFound { t.Fatalf("expected 404, got %d", response.Code) }
 }
+
+func TestStorageQuotaRejectsWritesWithoutReplacingExistingFile(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "quota-sites")
+	store, err := OpenWithLimits(root, 32, 10)
+	if err != nil { t.Fatal(err) }
+	if _, err := store.Put("demo", "v1", "index.html", strings.NewReader("12345678")); err != nil { t.Fatal(err) }
+	if _, err := store.Put("demo", "v1", "extra.txt", strings.NewReader("123")); err != ErrQuotaExceeded {
+		t.Fatalf("expected quota error, got %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "demo", "v1", "index.html"))
+	if err != nil { t.Fatal(err) }
+	if string(data) != "12345678" { t.Fatalf("existing file changed after rejected write: %q", data) }
+}
