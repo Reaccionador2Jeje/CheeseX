@@ -129,6 +129,7 @@ func NewWithRegistryAndStorage(store *registry.Store, enrollmentToken, storageTo
 		}
 		writeJSON(w, http.StatusOK, provider)
 	})
+	mux.Handle("GET /sites/", storageStore)
 	mux.HandleFunc("PUT /v1/storage/sites/{site}/versions/{version}/{file...}", func(w http.ResponseWriter, r *http.Request) {
 		if !storageAuthorized(w, r, storageToken) { return }
 		r.Body = http.MaxBytesReader(w, r.Body, maxStaticFileBytes)
