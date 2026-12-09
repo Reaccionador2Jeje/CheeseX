@@ -19,6 +19,7 @@ CheeseX is designed as a distributed cloud platform: compute, containers, storag
 ## Current implementation
 
 - Go-based CheeseX Node for Linux, Windows, macOS and Android (Termux on ARM64).
+- Provider-local versioned static-site storage with authenticated uploads, atomic publishing, path traversal protection and a separate read-only public file listener.
 - Persistent provider registry in Cloudflare D1 for the public Control Plane; JSON registry remains available for the local Go development API.
 - Enrollment protected by a control-plane bootstrap secret.
 - Per-provider random bearer tokens; only token hashes are stored.
@@ -107,7 +108,7 @@ export CHEESEX_ENROLLMENT_TOKEN="$(openssl rand -hex 32)"
 
 On Windows PowerShell, set `$env:CHEESEX_ENROLLMENT_TOKEN` before starting the service.
 
-The API listens on `127.0.0.1:9780` by default. Registry data is stored in the user's configuration directory under `CheeseX/registry.json`. Set `CHEESEX_STATE_DIR` to choose another state directory.
+The administration API listens on `127.0.0.1:9780` by default. Registry data is stored in the user's configuration directory under `CheeseX/registry.json`. Set `CHEESEX_STATE_DIR` to choose another state directory. Static files are stored under `CheeseX/storage`; set `CHEESEX_STORAGE_DIR` to choose another disk or mount point. Set `CHEESEX_STORAGE_TOKEN` to a long random value before using the storage upload and publish endpoints. The default maximum static file size is 10 MiB.
 
 ## Connect a provider to CheeseX Cloud
 
@@ -156,13 +157,14 @@ Save the returned `provider_token` securely. It is not shown again.
 
 ## Security boundaries
 
-- The local Go development API binds to loopback only.
+- The node administration API binds to loopback only. The optional `--hosting-listen` listener exposes published static files only; it does not expose Docker, provider management or administrative endpoints.
 - The public Cloudflare Worker exposes health, service catalog and provider-list endpoints over HTTPS. Scheduler reservation operations are separately protected by the `SCHEDULER_TOKEN` secret.
 - Public provider enrollment remains disabled until the operator configures the `ENROLLMENT_TOKEN` Worker secret.
 - Provider heartbeats require individual bearer tokens; only SHA-256 token hashes are stored in D1.
 - Each enrolled provider receives an individual random token; only its SHA-256 hash is persisted.
 - Registry files are created with owner-only directory permissions where supported.
 - The local Docker runtime only manages workloads carrying CheeseX ownership labels; it does not expose a general-purpose host shell. Public remote workload dispatch is not enabled yet.
+- Static hosting writes only beneath the configured CheeseX storage root, rejects path traversal and escaping symlinks, and requires `CHEESEX_STORAGE_TOKEN` for write/publish operations.
 - Before workload deployment is enabled, CheeseX still needs user identity, fine-grained authorization, quotas, audit logs, and stronger workload isolation. The current public API does not execute workloads or remote commands.
 
 ## License
@@ -170,23 +172,79 @@ Save the returned `provider_token` securely. It is not shown again.
 MIT (see [LICENSE](LICENSE)).
 
 
-## CheeseX Hosting (first implementation)
+## CheeseX Hosting and provider-local storage
 
-CheeseX Hosting supports both static websites and Docker-backed web applications from the first API version.
+Static site files are stored on the provider's own disk. The Control Plane does not store site assets and has no R2 binding. A provider can publish multiple versions and atomically switch the active version without uploading to a paid object-storage service.
 
-- Static sites: upload versioned files to the configured R2 bucket, then publish the version. The public URL is `/sites/<slug>/` on the Control Plane hostname.
-- Docker applications: submit a validated image and resource limits. The Control Plane creates a queued deployment job for an eligible Linux, Windows or macOS provider.
-- Provider job claim and status endpoints use each provider's individual bearer token. The operator's `HOSTING_TOKEN` is separate from `SCHEDULER_TOKEN` and provider credentials.
-- Providers claim work over outbound HTTPS; no inbound provider port is required. Android Termux remains a capacity-reporting provider and cannot claim Docker jobs.
+### Start a provider node
 
-Configure the static asset bucket once:
+Configure a private storage token and start both the local administration API and the isolated static-file listener:
+
+```sh
+export CHEESEX_STORAGE_TOKEN="$(openssl rand -hex 32)"
+cheesex-node serve --listen 127.0.0.1:9780 --hosting-listen 127.0.0.1:9781
+```
+
+Keep `CHEESEX_STORAGE_TOKEN` private. The administration API remains on loopback at port 9780. The optional hosting listener at port 9781 serves only published static files and accepts only GET/HEAD requests. Do not expose port 9780 to the public Internet.
+
+Storage defaults to `~/.config/CheeseX/storage` on Linux. Set `CHEESEX_STORAGE_DIR` before starting the node to place the data on another disk or mounted volume. The default per-file upload limit is 10 MiB.
+
+### Upload and publish a static site
+
+The examples below run on the provider machine or through a secure SSH port-forward to its loopback administration API. Replace the sample site slug and file paths with your own values.
+
+```sh
+mkdir -p site
+printf '<h1>Hello from CheeseX</h1>' > site/index.html
+
+curl --fail-with-body -X PUT \
+  -H "Authorization: Bearer $CHEESEX_STORAGE_TOKEN" \
+  --upload-file site/index.html \
+  http://127.0.0.1:9780/v1/storage/sites/my-site/versions/v1/index.html
+
+curl --fail-with-body -X POST \
+  -H "Authorization: Bearer $CHEESEX_STORAGE_TOKEN" \
+  http://127.0.0.1:9780/v1/storage/sites/my-site/versions/v1/publish
+```
+
+The published site is served by the isolated listener:
+
+```sh
+curl http://127.0.0.1:9781/sites/my-site/
+```
+
+Upload a complete new version under a new version name (for example `v2`) and publish it only after all files, including `index.html`, have been uploaded. Publishing switches the active version atomically; previous versions remain on the provider disk.
+
+### Make a site reachable from the Internet
+
+To serve a site publicly, the provider must make the static-only listener reachable through an HTTPS reverse proxy or an equivalent secure tunnel. For example, Caddy can proxy a hostname to the loopback listener:
+
+```caddyfile
+sites.example.com {
+    reverse_proxy 127.0.0.1:9781
+}
+```
+
+The path for this first implementation is `https://sites.example.com/sites/my-site/`. The reverse proxy must terminate HTTPS. Do not proxy the administration API on port 9780.
+
+Providers behind CGNAT or restrictive firewalls need an outbound tunnel or another public reverse proxy. CheeseX's Control Plane does not tunnel traffic to offline or unreachable providers. If the provider goes offline, its sites are unavailable until it returns. Custom-domain routing and automatic provider selection are not implemented yet.
+
+### Cloudflare Control Plane
+
+The Worker remains responsible for provider enrollment, the service catalog, scheduling metadata and Hosting metadata. Deploy it without creating or binding an R2 bucket:
 
 ```sh
 cd cloudflare/worker
-npx wrangler r2 bucket create cheesex-hosting-assets
 npx wrangler d1 migrations apply cheesex-control-plane --remote
 npx wrangler secret put HOSTING_TOKEN
 npx wrangler deploy
 ```
 
-The Worker also requires the existing `ENROLLMENT_TOKEN` and `SCHEDULER_TOKEN` secrets. The hosting API is operator-token protected in this initial release. Static site upload uses `PUT /v1/hosting/sites/<site-id>/files/<relative-path>?version=<version>` and publish uses `POST /v1/hosting/sites/<site-id>/deployments` with `{"kind":"static","version":"v1"}`. Docker deployment uses the same endpoint with `{"kind":"docker","image":"nginx:stable","cpu_cores":1,"memory_mb":512,"container_port":80}`. Docker jobs are queued and require the provider agent's job-polling runtime to execute; a queued deployment is not advertised as live until a provider reports success.
+The Worker still requires the existing `ENROLLMENT_TOKEN` and `SCHEDULER_TOKEN` secrets for their respective APIs. `HOSTING_TOKEN` protects the control-plane Hosting metadata and Docker-job endpoints; it is not the local provider storage token. Static site upload and publish operations go directly to the selected node's local storage API, not to the Worker.
+
+The old Worker `/sites/<slug>/` asset-serving route now returns HTTP 410 to make the storage migration explicit. Existing R2-hosted content is not migrated automatically.
+
+### Docker application deployments
+
+The Control Plane can validate a Docker image request and enqueue a provider job through `POST /v1/hosting/sites/<site-id>/deployments` with `{"kind":"docker","image":"nginx:stable","cpu_cores":1,"memory_mb":512,"container_port":80}`. However, the current `cheesex-node connect` agent still only enrolls and sends heartbeats; it does not yet claim or execute Hosting jobs. A queued Docker deployment is therefore not a running application.
+
