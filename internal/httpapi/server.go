@@ -133,7 +133,6 @@ func NewWithRegistryAndStorage(store *registry.Store, enrollmentToken, storageTo
 	mux.Handle("GET /sites/", storageStore)
 	mux.HandleFunc("PUT /v1/storage/sites/{site}/versions/{version}/{file...}", func(w http.ResponseWriter, r *http.Request) {
 		if !storageAuthorized(w, r, storageToken) { return }
-		r.Body = http.MaxBytesReader(w, r.Body, maxStaticFileBytes)
 		size, err := storageStore.Put(r.PathValue("site"), r.PathValue("version"), r.PathValue("file"), r.Body)
 		if err != nil {
 			status := http.StatusUnprocessableEntity
