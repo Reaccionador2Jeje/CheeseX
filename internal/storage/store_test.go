@@ -52,7 +52,7 @@ func TestServeDoesNotFollowEscapingSymlink(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "secret.txt")
 	if err := os.WriteFile(outside, []byte("secret"), 0600); err != nil { t.Fatal(err) }
 	if err := os.Symlink(outside, filepath.Join(siteDir, "secret.txt")); err != nil { t.Skipf("symlinks unavailable: %v", err) }
-	if err := store.Put("demo", "v1", "index.html", strings.NewReader("ok")); err != nil { t.Fatal(err) }
+	if _, err := store.Put("demo", "v1", "index.html", strings.NewReader("ok")); err != nil { t.Fatal(err) }
 	if err := store.Publish("demo", "v1"); err != nil { t.Fatal(err) }
 	response := httptest.NewRecorder()
 	store.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/sites/demo/secret.txt", nil))
