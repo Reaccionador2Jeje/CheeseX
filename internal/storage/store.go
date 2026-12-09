@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 )
@@ -58,20 +59,32 @@ func (s *Store) Put(site, version, relative string, src io.Reader) (int64, error
 	defer s.mu.Unlock()
 
 	siteDir := filepath.Join(s.root, site)
-	versionDir := filepath.Join(siteDir, version)
-	if err := os.MkdirAll(versionDir, 0700); err != nil {
-		return 0, fmt.Errorf("create version directory: %w", err)
+	if err := os.MkdirAll(siteDir, 0700); err != nil {
+		return 0, fmt.Errorf("create site directory: %w", err)
 	}
 	if err := rejectSymlink(siteDir); err != nil {
 		return 0, err
+	}
+	versionDir := filepath.Join(siteDir, version)
+	if err := os.MkdirAll(versionDir, 0700); err != nil {
+		return 0, fmt.Errorf("create version directory: %w", err)
 	}
 	if err := rejectSymlink(versionDir); err != nil {
 		return 0, err
 	}
 
-	directory := filepath.Join(versionDir, filepath.Dir(filepath.FromSlash(clean)))
-	if err := os.MkdirAll(directory, 0700); err != nil {
-		return 0, fmt.Errorf("create site directory: %w", err)
+	directory := versionDir
+	directoryPart := filepath.ToSlash(filepath.Dir(filepath.FromSlash(clean)))
+	if directoryPart != "." {
+		for _, segment := range strings.Split(directoryPart, "/") {
+			directory = filepath.Join(directory, segment)
+			if err := os.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+				return 0, fmt.Errorf("create site directory: %w", err)
+			}
+			if err := rejectSymlink(directory); err != nil {
+				return 0, err
+			}
+		}
 	}
 	if err := ensureWithin(directory, versionDir); err != nil {
 		return 0, err
@@ -256,6 +269,9 @@ func rejectSymlink(filePath string) error {
 func replaceFile(source, destination string) error {
 	if err := os.Rename(source, destination); err == nil { return nil }
 	// Windows does not replace an existing destination in all cases.
+	if runtime.GOOS != "windows" {
+		return os.Rename(source, destination)
+	}
 	if _, err := os.Stat(destination); err != nil { return os.Rename(source, destination) }
 	if err := os.Remove(destination); err != nil { return err }
 	return os.Rename(source, destination)
