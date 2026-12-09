@@ -51,16 +51,18 @@ func usage() {
 Usage:
   cheesex-node version
   cheesex-node doctor
-  cheesex-node serve [--listen 127.0.0.1:9780]
+  cheesex-node serve [--listen 127.0.0.1:9780] [--hosting-listen 127.0.0.1:9781]
   cheesex-node connect --name "My provider" --enrollment-token TOKEN
 
 Commands:
   version   Print version and platform
   doctor    Inspect local host capacity
-  serve     Start the local API for Docker containers and logical servers
+  serve     Start the local API and optional read-only static hosting listener
   connect   Enroll this computer and send capacity heartbeats to CheeseX Cloud
 
-The local API is loopback-only. The connect agent makes outbound HTTPS requests only. Docker Engine is required for local workload operations.
+The administration API is loopback-only. The optional hosting listener serves only published static files.
+Set CHEESEX_STORAGE_TOKEN before using the local storage upload and publish endpoints.
+Static files are stored on the provider's own disk. Docker Engine is required for local workload operations.
 `, version)
 }
 
@@ -78,20 +80,34 @@ func runDoctor() {
 
 func runServer(args []string) {
 	flags := flag.NewFlagSet("serve", flag.ExitOnError)
-	listen := flags.String("listen", "127.0.0.1:9780", "loopback address for the local API")
+	listen := flags.String("listen", "127.0.0.1:9780", "loopback address for the administration API")
+	hostingListen := flags.String("hosting-listen", "", "optional listener for public static files only")
 	_ = flags.Parse(args)
+
 	hostPart, _, err := net.SplitHostPort(*listen)
 	if err != nil {
 		log.Fatalf("invalid listen address %q: %v", *listen, err)
 	}
 	ip := net.ParseIP(strings.Trim(hostPart, "[]"))
 	if hostPart != "localhost" && (ip == nil || !ip.IsLoopback()) {
-		log.Fatal("CheeseX Node currently accepts loopback addresses only; public network enrollment is not implemented")
+		log.Fatal("CheeseX Node administration API is loopback-only; use --hosting-listen for the isolated static-file server")
 	}
+
 	server := &http.Server{
 		Addr: *listen, Handler: httpapi.New(),
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
 	}
+	var hostingServer *http.Server
+	if *hostingListen != "" {
+		if _, _, err := net.SplitHostPort(*hostingListen); err != nil {
+			log.Fatalf("invalid hosting listen address %q: %v", *hostingListen, err)
+		}
+		hostingServer = &http.Server{
+			Addr: *hostingListen, Handler: httpapi.NewPublicHosting(),
+			ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {
@@ -99,8 +115,19 @@ func runServer(args []string) {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
+		if hostingServer != nil {
+			_ = hostingServer.Shutdown(shutdownCtx)
+		}
 	}()
-	log.Printf("CheeseX Node %s local API listening at http://%s", version, *listen)
+	if hostingServer != nil {
+		go func() {
+			log.Printf("CheeseX Node static hosting listener at http://%s (published files only)", *hostingListen)
+			if err := hostingServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				log.Printf("static hosting listener stopped: %v", err)
+			}
+		}()
+	}
+	log.Printf("CheeseX Node %s administration API listening at http://%s", version, *listen)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("server failed: %v", err)
 	}
