@@ -187,7 +187,7 @@ cheesex-node serve --listen 127.0.0.1:9780 --hosting-listen 127.0.0.1:9781
 
 Keep `CHEESEX_STORAGE_TOKEN` private. The administration API remains on loopback at port 9780. The optional hosting listener at port 9781 serves only published static files and accepts only GET/HEAD requests. Do not expose port 9780 to the public Internet.
 
-Storage defaults to `~/.config/CheeseX/storage` on Linux. Set `CHEESEX_STORAGE_DIR` before starting the node to place the data on another disk or mounted volume. The default per-file upload limit is 10 MiB.
+Storage defaults to `~/.config/CheeseX/storage` on Linux. Set `CHEESEX_STORAGE_DIR` before starting the node to place the data on another disk or mounted volume. The default per-file upload limit is 10 MiB and the default total storage quota is 10 GiB per node. Set `CHEESEX_STORAGE_MAX_BYTES` to a positive byte count before startup to change the node quota.
 
 ### Upload and publish a static site
 
@@ -240,7 +240,7 @@ npx wrangler secret put HOSTING_TOKEN
 npx wrangler deploy
 ```
 
-The Worker still requires the existing `ENROLLMENT_TOKEN` and `SCHEDULER_TOKEN` secrets for their respective APIs. `HOSTING_TOKEN` protects the control-plane Hosting metadata and Docker-job endpoints; it is not the local provider storage token. Static site upload and publish operations go directly to the selected node's local storage API, not to the Worker.
+The Worker still requires the existing `ENROLLMENT_TOKEN` and `SCHEDULER_TOKEN` secrets for their respective APIs. `HOSTING_TOKEN` protects the control-plane Hosting metadata and Docker-job endpoints; it is not the local provider storage token. Static site upload and publish operations go directly to the provider node's local storage API, not to the Worker. The operator currently chooses the provider endpoint manually; automatic provider selection is not implemented.
 
 The old Worker `/sites/<slug>/` asset-serving route now returns HTTP 410 to make the storage migration explicit. Existing R2-hosted content is not migrated automatically.
 
