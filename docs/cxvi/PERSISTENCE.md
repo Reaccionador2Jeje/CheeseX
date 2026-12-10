@@ -51,3 +51,29 @@ The initial allowlist maps `ubuntu`, `debian`, `alpine`, `fedora`, and `arch` to
 ## Scope and safety
 
 A tower is a logical capacity boundary, not a machine merger. Linux selection records a container profile with status `selected`; it does not yet start Docker or claim the distro is running. Allocations are quotas; this release does not combine physical RAM or execute remote tasks. Provider placement, job delivery, container startup, and runtime status reporting remain subsequent milestones. The authenticated Go CXVI API is currently node-local; public Worker integration and remote provider dispatch are not included. The start/stop/runtime endpoints operate on the Docker Engine of the CheeseX Node that receives the request; they do not yet schedule to another provider. Containers have CPU/RAM limits, no published ports, a writable container filesystem for package installation, dropped Linux capabilities, a PID limit, and Docker bridge networking for outbound package downloads.
+
+Example lifecycle (the Go API is loopback-only by default):
+
+```bash
+export CXVI_URL="http://127.0.0.1:9780"
+export CXVI_TOKEN="your-CHEESEX_CXVI_TOKEN"
+
+curl -fsS "$CXVI_URL/v1/linux/distros" \
+  -H "Authorization: Bearer $CXVI_TOKEN"
+
+curl -fsS -X PUT "$CXVI_URL/v1/towers/TOWER_ID/linux" \
+  -H "Authorization: Bearer $CXVI_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"distro":"ubuntu"}'
+
+curl -fsS -X POST "$CXVI_URL/v1/towers/TOWER_ID/linux/start" \
+  -H "Authorization: Bearer $CXVI_TOKEN"
+
+curl -fsS "$CXVI_URL/v1/towers/TOWER_ID/linux/runtime" \
+  -H "Authorization: Bearer $CXVI_TOKEN"
+
+curl -fsS -X POST "$CXVI_URL/v1/towers/TOWER_ID/linux/stop" \
+  -H "Authorization: Bearer $CXVI_TOKEN"
+```
+
+To change a distro, remove the old container first with `DELETE /v1/towers/{id}/linux/container`, then select the new distro and start it again. The selected image is pulled by Docker on first start. Make sure Docker Engine is installed and running on the same node that serves the API, and that the node has outbound network access for image pulls.
