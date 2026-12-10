@@ -61,6 +61,14 @@ func mountCXVI(mux *http.ServeMux) {
 		if err!=nil{_ = linuxEngine.DeleteLinuxTower(r.Context(),tower.ID);writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"container started but tower state could not be saved; container was removed"});return}
 		writeJSON(w,http.StatusCreated,map[string]any{"tower":updated,"runtime":state})
 	})
+	mux.HandleFunc("DELETE /v1/towers/{id}/linux/container",func(w http.ResponseWriter,r *http.Request){
+		if !authorized(w,r){return}
+		tower,err:=repo.GetTower(r.Context(),r.PathValue("id"));if err!=nil{cxviError(w,err);return}
+		if err:=linuxEngine.DeleteLinuxTower(r.Context(),tower.ID);err!=nil{writeJSON(w,http.StatusBadGateway,map[string]string{"error":"could not remove Linux container; verify that it exists on this node"});return}
+		updated,err:=repo.SetLinuxRuntime(r.Context(),tower.ID,towers.LinuxSelected,"","control-plane")
+		if err!=nil{cxviError(w,err);return}
+		writeJSON(w,http.StatusOK,map[string]any{"tower":updated,"status":"container_removed"})
+	})
 	mux.HandleFunc("POST /v1/towers/{id}/linux/stop",func(w http.ResponseWriter,r *http.Request){
 		if !authorized(w,r){return}
 		tower,err:=repo.GetTower(r.Context(),r.PathValue("id"));if err!=nil{cxviError(w,err);return}
@@ -87,7 +95,7 @@ func mountCXVI(mux *http.ServeMux) {
 		if err:=decodeBody(w,r,&input);err!=nil{writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid Linux distro selection"});return}
 		item,err:=repo.SelectLinux(r.Context(),r.PathValue("id"),input.Distro,"control-plane")
 		if err!=nil{cxviError(w,err);return}
-		writeJSON(w,http.StatusOK,map[string]any{"tower":item,"message":"Linux distribution selected. Container execution is not started by this endpoint."})
+		writeJSON(w,http.StatusOK,map[string]any{"tower":item,"message":"Linux distribution selected. Start it with POST /v1/towers/{id}/linux/start."})
 	})
 
 	mux.HandleFunc("GET /v1/towers",func(w http.ResponseWriter,r *http.Request){
