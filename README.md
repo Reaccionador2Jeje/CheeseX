@@ -59,6 +59,21 @@ cheesex-node doctor
 
 Supported native binaries: Linux x64/ARM64, Windows x64/ARM64, macOS x64/ARM64 and Android ARM64 (Termux). The package postinstall downloads the version-matched release asset; a matching GitHub Release must exist.
 
+**Android with Ubuntu `proot-distro`:** when you run Node.js inside the Ubuntu environment, it normally reports `linux/arm64`, so CheeseX selects the Linux ARM64 binary—not the Android/Termux binary. This is intentional: the Ubuntu userspace needs the Linux build. The Android/Termux binary is selected only when the CLI runs directly in Termux. The Android kernel and proot limitations still apply; this does not provide Docker or full systemd support inside proot.
+
+Before the matching GitHub Release exists, you can build the Linux ARM64 provider directly from a source checkout inside Ubuntu (Go 1.23+ required):
+
+```sh
+cd CheeseX
+go mod tidy
+mkdir -p vendor
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o vendor/cheesex-node-linux-arm64 ./cmd/cheesex-node
+chmod 755 vendor/cheesex-node-linux-arm64
+node bin/cheesex-node.js version
+```
+
+This source-build path is for testing a cloned repository. It does not repair a separately installed global NPM package. Once the matching GitHub Release is published, install the official package normally with `npm install --global cheesex-cli`.
+
 Commands currently available:
 
 ```sh
