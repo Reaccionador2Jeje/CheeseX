@@ -39,7 +39,7 @@ func TestPublishRequiresIndex(t *testing.T) {
 func TestPutRejectsTraversalAndOversize(t *testing.T) {
 	store := newTestStore(t)
 	for _, name := range []string{"../outside", "/absolute", "a/../../outside", "bad\\path"} {
-		if _, err := store.Put("demo", "v1", name, strings.NewReader("x")); err == nil { t.Errorf("expected invalid path for %q", name) }
+		if _, err := store.Put(context.Background(), "demo", "v1", name, "text/plain", strings.NewReader("x")); err == nil { t.Errorf("expected invalid path for %q", name) }
 	}
 	if _, err := store.Put(context.Background(), "demo", "v1", "large.bin", "application/octet-stream", strings.NewReader(strings.Repeat("x", 33))); err != ErrTooLarge {
 		t.Fatalf("expected ErrTooLarge, got %v", err)
