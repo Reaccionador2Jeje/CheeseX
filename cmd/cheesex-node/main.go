@@ -36,6 +36,8 @@ func main() {
 		runServer(os.Args[2:])
 	case "connect":
 		runConnect(os.Args[2:])
+	case "storage":
+		runStorage(os.Args[2:])
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -53,12 +55,19 @@ Usage:
   cheesex-node doctor
   cheesex-node serve [--listen 127.0.0.1:9780] [--hosting-listen 127.0.0.1:9781]
   cheesex-node connect --name "My provider" --enrollment-token TOKEN
+  cheesex-node storage join --invitation ONE_TIME_CODE
+  cheesex-node storage config [--output /path/to/garage.toml]
+  cheesex-node storage register --garage-node-id GARAGE_NODE_ID
 
 Commands:
   version   Print version and platform
   doctor    Inspect local host capacity
   serve     Start the local API and optional read-only static hosting listener
   connect   Enroll this computer and send capacity heartbeats to CheeseX Cloud
+  storage   Join an approved Garage storage pool and configure its local node
+
+Storage membership is opt-in and requires a single-use invitation from the pool operator.
+The provider config contains the pool RPC secret and per-provider S3 key; keep it private.
 
 The administration API is loopback-only. The optional hosting listener serves only published static files.
 Configure CHEESEX_GARAGE_ENDPOINT, CHEESEX_GARAGE_ACCESS_KEY, CHEESEX_GARAGE_SECRET_KEY and CHEESEX_GARAGE_BUCKET.
@@ -83,7 +92,12 @@ func runServer(args []string) {
 	flags := flag.NewFlagSet("serve", flag.ExitOnError)
 	listen := flags.String("listen", "127.0.0.1:9780", "loopback address for the administration API")
 	hostingListen := flags.String("hosting-listen", "", "optional listener for public static files only")
+	configPath := flags.String("config", "", "provider credentials file (also loads saved Garage S3 settings)")
 	_ = flags.Parse(args)
+
+	if err := providerclient.ApplyStorageEnvironment(*configPath); err != nil {
+		log.Fatalf("load CheeseX Storage credentials: %v", err)
+	}
 
 	hostPart, _, err := net.SplitHostPort(*listen)
 	if err != nil {
@@ -131,6 +145,72 @@ func runServer(args []string) {
 	log.Printf("CheeseX Node %s administration API listening at http://%s", version, *listen)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("server failed: %v", err)
+	}
+}
+
+func runStorage(args []string) {
+	if len(args) == 0 {
+		fmt.Println("Usage: cheesex-node storage <join|config|register>")
+		return
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	switch args[0] {
+	case "join":
+		flags := flag.NewFlagSet("storage join", flag.ExitOnError)
+		invitation := flags.String("invitation", "", "single-use Storage invitation code")
+		config := flags.String("config", "", "provider credentials file")
+		_ = flags.Parse(args[1:])
+		if *invitation == "" {
+			log.Fatal("storage join requires --invitation")
+		}
+		member, err := providerclient.JoinStorage(ctx, *config, *invitation)
+		if err != nil {
+			log.Fatalf("storage invitation failed: %v", err)
+		}
+		fmt.Printf("Joined Storage pool %q (%s)\n", member.PoolName, member.PoolID)
+		fmt.Printf("Assigned zone: %s · RPC address: %s · replication: %d\n", member.Zone, member.RPCPublicAddress, member.ReplicationFactor)
+		fmt.Println("Next: run cheesex-node storage config, then start Garage using deploy/garage/provider-compose.yaml.")
+	case "config":
+		flags := flag.NewFlagSet("storage config", flag.ExitOnError)
+		config := flags.String("config", "", "provider credentials file")
+		output := flags.String("output", "", "private Garage TOML output path")
+		metadata := flags.String("metadata-dir", "/var/lib/garage/meta", "metadata directory inside the Garage container")
+		data := flags.String("data-dir", "/var/lib/garage/data", "object data directory inside the Garage container")
+		_ = flags.Parse(args[1:])
+		if err := providerclient.WriteGarageConfig(*config, *output, *metadata, *data); err != nil {
+			log.Fatalf("generate Garage configuration: %v", err)
+		}
+		if *output == "" {
+			path, err := providerclient.DefaultConfigPath(*config)
+			if err != nil {
+				log.Fatal(err)
+			}
+			fmt.Printf("Garage configuration saved under %s\n", path)
+			fmt.Println("Default output: ~/.config/CheeseX/garage/garage.toml")
+		} else {
+			fmt.Printf("Garage configuration saved to %s\n", *output)
+		}
+		fmt.Println("The file is created with owner-only permissions. Do not commit or share it.")
+	case "register":
+		flags := flag.NewFlagSet("storage register", flag.ExitOnError)
+		config := flags.String("config", "", "provider credentials file")
+		nodeID := flags.String("garage-node-id", "", "64-character ID from docker exec cheesex-garage /garage node id")
+		_ = flags.Parse(args[1:])
+		if *nodeID == "" {
+			log.Fatal("storage register requires --garage-node-id")
+		}
+		member, err := providerclient.RegisterStorageNode(ctx, *config, *nodeID)
+		if err != nil {
+			log.Fatalf("register Garage node: %v", err)
+		}
+		fmt.Printf("Garage node %s registered in pool %s; state: pending_layout\n", member.GarageNodeID, member.PoolID)
+		fmt.Println("Keep cheesex-node connect running so CheeseX receives storage heartbeats.")
+	default:
+		fmt.Fprintf(os.Stderr, "unknown storage command %q\n", args[0])
+		fmt.Println("Usage: cheesex-node storage <join|config|register>")
+		os.Exit(2)
 	}
 }
 
