@@ -160,3 +160,15 @@ test("cheesex-node wrapper launches the binary for the detected platform", { ski
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test("NPM install automatically downloads and verifies the matching native node", () => {
+  assert.equal(packageJson.scripts.postinstall, "node scripts/install-node.js");
+  assert.ok(packageJson.files.includes("bin/"));
+  assert.ok(packageJson.files.includes("scripts/"));
+  assert.ok(packageJson.files.includes("lib/"));
+
+  const installer = readFileSync(new URL("../scripts/install-node.js", import.meta.url), "utf8");
+  assert.match(installer, /releases\/download\/v\$\{packageJson\.version\}/);
+  assert.match(installer, /createHash\("sha256"\)/);
+  assert.match(installer, /SHA-256 verification failed/);
+});
