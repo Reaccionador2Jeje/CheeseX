@@ -41,6 +41,11 @@ func (e *Engine) StartLinuxTower(ctx context.Context, towerID, distroID string, 
 	if capacity.CPUMilli < 100 || capacity.MemoryMiB < 64 || capacity.MemoryMiB > 262144 {
 		return LinuxTowerRuntime{},errors.New("Linux tower requires at least 100 millicores and 64 MiB, with memory capped at 262144 MiB")
 	}
+	if existing,existingErr:=e.LinuxTowerStatus(ctx,towerID); existingErr==nil {
+		if existing.State=="running" { existing.Image=distro.Image; return existing,nil }
+		if _,startErr:=e.run(ctx,"start",existing.Name);startErr!=nil{return LinuxTowerRuntime{},fmt.Errorf("restart Linux tower container: %w",startErr)}
+		existing.State="running";existing.Image=distro.Image;return existing,nil
+	}
 	cpu:=strconv.FormatFloat(float64(capacity.CPUMilli)/1000,'f',3,64)
 	cpu=strings.TrimRight(strings.TrimRight(cpu,"0"),".")
 	memory:=strconv.FormatInt(capacity.MemoryMiB,10)+"m"
@@ -52,7 +57,6 @@ func (e *Engine) StartLinuxTower(ctx context.Context, towerID, distroID string, 
 		"--label","cheesex.tower_id="+towerID,
 		"--label","cheesex.linux.distro="+distro.ID,
 		"--restart","unless-stopped",
-		"--network","none",
 		"--read-only",
 		"--cpus",cpu,
 		"--memory",memory,
