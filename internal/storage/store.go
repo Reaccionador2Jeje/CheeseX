@@ -320,14 +320,15 @@ func cleanRelative(value string) (string, error) {
 	if value == "" || len(value) > 240 || strings.ContainsRune(value, 0) || strings.Contains(value, "\\") || strings.HasPrefix(value, "/") {
 		return "", ErrInvalidPath
 	}
-	clean := path.Clean(value)
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
-		return "", ErrInvalidPath
-	}
-	for _, segment := range strings.Split(clean, "/") {
+	segments := strings.Split(value, "/")
+	for _, segment := range segments {
 		if segment == "" || segment == "." || segment == ".." {
 			return "", ErrInvalidPath
 		}
+	}
+	clean := path.Clean(value)
+	if clean != value || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", ErrInvalidPath
 	}
 	return clean, nil
 }
