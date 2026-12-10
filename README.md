@@ -74,6 +74,36 @@ cheesex-node doctor
 
 Supported native binaries: Linux x64/ARM64, Windows x64/ARM64, macOS x64/ARM64 and Android ARM64 (Termux). The package postinstall downloads the version-matched release asset; a matching GitHub Release must exist.
 
+### Windows
+
+Install Node.js 20+ (64-bit), open PowerShell, then:
+
+```powershell
+npm install --global cheesex-cli
+cheesex --version
+cheesex-node version
+cheesex-node doctor
+$env:CHEESEX_ENROLLMENT_TOKEN = "YOUR_BOOTSTRAP_SECRET"
+cheesex-node connect --name "my-windows-provider"
+```
+
+The NPM installer automatically selects `cheesex-node-windows-amd64.exe` on x64 Windows or `cheesex-node-windows-arm64.exe` on ARM64 Windows and verifies its SHA-256 checksum. Keep the PowerShell window open while the provider agent is running.
+
+### macOS
+
+Install Node.js 20+ (Homebrew or the official Node.js installer), open Terminal, then:
+
+```sh
+npm install --global cheesex-cli
+cheesex --version
+cheesex-node version
+cheesex-node doctor
+export CHEESEX_ENROLLMENT_TOKEN="YOUR_BOOTSTRAP_SECRET"
+cheesex-node connect --name "my-macos-provider"
+```
+
+The NPM installer selects the native Intel (`darwin-amd64`) or Apple Silicon (`darwin-arm64`) binary automatically and verifies its SHA-256 checksum. On first launch, macOS may ask for confirmation to run a downloaded executable; only install the official package and release from this repository.
+
 **Android with Ubuntu `proot-distro`:** when you run Node.js inside the Ubuntu environment, it normally reports `linux/arm64`, so CheeseX selects the Linux ARM64 binary—not the Android/Termux binary. This is intentional: the Ubuntu userspace needs the Linux build. The Android/Termux binary is selected only when the CLI runs directly in Termux. The Android kernel and proot limitations still apply; this does not provide Docker or full systemd support inside proot.
 
 The package's `postinstall` hook automatically downloads the matching native executable from the GitHub Release and verifies its SHA-256 checksum. No Go toolchain, repository clone, ZIP download, manual extraction or local compilation is required. The NPM publication workflow creates the matching GitHub Release first and publishes the NPM package only after all native binaries and checksum files are available.
