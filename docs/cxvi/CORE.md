@@ -20,7 +20,7 @@ The initial Go domain package is `internal/virtual/towers`:
 - `Tower.Remaining`: calculates unallocated capacity.
 - `Tower.CanAllocate`: checks a proposed service allocation and dedicated ownership.
 - `Resources`: CPU/memory value type with explicit units.
-- `LinuxCatalog` / `ResolveLinuxDistro`: allowlisted distro images for Ubuntu 24.04, Debian Bookworm, Alpine 3.22, Fedora 43 and Arch Linux rolling.
+- `LinuxCatalog` / `ResolveLinuxDistro`: allowlisted distro images for Ubuntu 24.04, Debian Trixie, Alpine 3.25, Fedora 45 and Arch Linux rolling.
 - Linux selection is stored as a tower profile (`linux_distro`, `linux_version`, `linux_image`, `linux_status`).
 
 ## Lifecycle
