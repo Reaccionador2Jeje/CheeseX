@@ -102,8 +102,87 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish-release:
+
+  windows-installers:
     needs: [verify, build]
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goarch: amd64
+            wix_arch: x64
+          - goarch: arm64
+            wix_arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Install WiX Toolset
+        shell: pwsh
+        run: dotnet tool install --global wix
+      - uses: actions/download-artifact@v4
+        with:
+          name: cheesex-node-windows-${{ matrix.goarch }}
+          path: dist/native
+      - name: Build Windows MSI
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          WIX_ARCH: ${{ matrix.wix_arch }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          New-Item -ItemType Directory -Force dist/out | Out-Null
+          $binary = (Resolve-Path "dist/native/cheesex-node-windows-$env:GOARCH.exe").Path
+          $name = "CheeseX-Node-$env:VERSION-windows-$env:GOARCH.msi"
+          wix build -arch $env:WIX_ARCH "-dProductVersion=$env:VERSION" "-dBinaryPath=$binary" -o "dist/out/$name" installer/windows/Product.wxs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash "dist/out/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -Encoding ascii "dist/out/$name.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cheesex-installer-windows-${{ matrix.goarch }}
+          path: dist/out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  macos-installers:
+    needs: [verify, build]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cheesex-node-darwin-amd64
+          path: dist/amd64
+      - uses: actions/download-artifact@v4
+        with:
+          name: cheesex-node-darwin-arm64
+          path: dist/arm64
+      - name: Build macOS installer packages
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/out dist/stage-intel/usr/local/bin dist/stage-arm64/usr/local/bin
+          install -m 755 dist/amd64/cheesex-node-darwin-amd64 dist/stage-intel/usr/local/bin/cheesex-node
+          install -m 755 dist/arm64/cheesex-node-darwin-arm64 dist/stage-arm64/usr/local/bin/cheesex-node
+          pkgbuild --root dist/stage-intel --identifier dev.atdev.cheesex.node.intel --version "$VERSION" --install-location / "dist/out/CheeseX-Node-$VERSION-macos-intel.pkg"
+          pkgbuild --root dist/stage-arm64 --identifier dev.atdev.cheesex.node.apple-silicon --version "$VERSION" --install-location / "dist/out/CheeseX-Node-$VERSION-macos-apple-silicon.pkg"
+          cd dist/out
+          shasum -a 256 CheeseX-Node-*.pkg > SHA256SUMS
+          for file in CheeseX-Node-*.pkg; do
+            shasum -a 256 "$file" > "$file.sha256"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cheesex-installers-macos
+          path: dist/out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    needs: [verify, build, windows-installers, macos-installers]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -112,7 +191,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Publish native binaries before NPM
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cheesex-installer-*
+          path: dist
+          merge-multiple: true
+      - name: Publish native binaries and installers before NPM
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.verify.outputs.version }}
@@ -157,7 +241,15 @@ jobs:
             cheesex-node-darwin-arm64 \
             cheesex-node-darwin-arm64.sha256 \
             cheesex-node-android-arm64 \
-            cheesex-node-android-arm64.sha256
+            cheesex-node-android-arm64.sha256 \
+            "CheeseX-Node-${VERSION}-windows-amd64.msi" \
+            "CheeseX-Node-${VERSION}-windows-amd64.msi.sha256" \
+            "CheeseX-Node-${VERSION}-windows-arm64.msi" \
+            "CheeseX-Node-${VERSION}-windows-arm64.msi.sha256" \
+            "CheeseX-Node-${VERSION}-macos-intel.pkg" \
+            "CheeseX-Node-${VERSION}-macos-intel.pkg.sha256" \
+            "CheeseX-Node-${VERSION}-macos-apple-silicon.pkg" \
+            "CheeseX-Node-${VERSION}-macos-apple-silicon.pkg.sha256"
           do
             grep -Fxq "$asset" release-assets.txt || {
               echo "Missing release asset: $asset" >&2
