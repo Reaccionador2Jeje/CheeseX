@@ -22,7 +22,11 @@ jobs:
         with:
           node-version: "22"
       - name: Validate Cloudflare Worker JavaScript syntax
-        run: node --check cloudflare/worker/src/index.js
+        run: |
+          node --check cloudflare/worker/src/index.js
+          node --check cloudflare/worker/src/storage.js
+      - name: Run JavaScript and Worker tests
+        run: npm test
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23.x"
