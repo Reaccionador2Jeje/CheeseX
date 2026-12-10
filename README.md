@@ -231,6 +231,17 @@ The S3 key and secret are used server-side by CheeseX Node only. They are not re
 
 The configured bucket must exist and the S3 key must have read/write access to it. The local Garage sample creates the access key and bucket on first boot using Garage's --default-bucket option. Existing deployments should create a dedicated bucket and a dedicated access key for CheeseX, then grant that key access only to that bucket.
 
+For a production provider, create a separate bucket and access key for that provider. Garage's official CLI supports this workflow:
+
+```sh
+garage bucket create cheesex-node-a
+garage key create cheesex-node-a
+garage bucket allow --read --write cheesex-node-a --key cheesex-node-a
+garage key info cheesex-node-a
+```
+
+Copy that key's ID and secret into only that provider's `CHEESEX_GARAGE_ACCESS_KEY` and `CHEESEX_GARAGE_SECRET_KEY`; set `CHEESEX_GARAGE_BUCKET=cheesex-node-a`. Repeat with a different bucket and key for every provider. Do not reuse the cluster's default development key across provider machines. The node key needs read and write access to its bucket, but does not need bucket-owner permissions. This limits the impact of a leaked provider credential to that provider's bucket.
+
 ### Object layout and publishing
 
 CheeseX stores static assets in Garage object keys using this layout:
