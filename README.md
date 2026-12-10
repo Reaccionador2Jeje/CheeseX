@@ -128,16 +128,16 @@ CHEESEX_API_URL=http://127.0.0.1:9780 cheesex api status
 
 Run `cheesex update-self` to install the latest published version globally through NPM. This command requires the package to be published and NPM to be available. The CLI is a client for the Control Plane; it does not run workloads locally or bypass provider authorization. The NPM package source lives in `package.json` and `bin/cheesex.js`.
 
-The NPM CLI and its native binaries are released together. For version 0.1.6, after merging the release changes into `main`, create and push the matching CLI tag:
+The NPM CLI and its native binaries are released together. For version 0.1.7, after the release-preparation commit passes CI on `main`, create and push the matching CLI tag:
 
 ```sh
 git checkout main
 git pull --ff-only
-git tag cli-v0.1.6
-git push origin cli-v0.1.6
+git tag cli-v0.1.7
+git push origin cli-v0.1.7
 ```
 
-The `Publish CheeseX Node and NPM CLI` workflow checks that the tag matches `package.json`, builds all supported native targets, publishes GitHub Release `v0.1.6` with SHA-256 files, and only then publishes `cheesex-cli@0.1.6` to NPM using Trusted Publishing. **Do not publish the NPM package separately**; that would recreate a package whose native download does not exist. The `cheesex-node` launcher also attempts a checksum-verified repair if its local executable is missing.
+The `Publish CheeseX Node and NPM CLI` workflow checks that the tag matches `package.json`, builds all supported native targets, publishes GitHub Release `v0.1.6` with SHA-256 files, and only then publishes `cheesex-cli@0.1.7` to NPM using Trusted Publishing. **Do not publish the NPM package separately**; that would recreate a package whose native download does not exist. The `cheesex-node` launcher also attempts a checksum-verified repair if its local executable is missing.
 
 ### Standalone installers (Windows and macOS)
 
