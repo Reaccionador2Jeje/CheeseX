@@ -42,6 +42,8 @@ jobs:
         with:
           go-version: "1.23.x"
           cache: true
+      - name: Resolve Go dependencies
+        run: go mod tidy
       - name: Start a real Garage 2.6.0 S3 service
         shell: bash
         run: |
@@ -52,6 +54,15 @@ jobs:
           access_key="GK$(openssl rand -hex 16)"
           secret_key="$(openssl rand -hex 32)"
           storage_token="$(openssl rand -hex 32)"
+
+          # These are short-lived integration credentials. Mask them before
+          # they are exported to later GitHub Actions steps.
+          echo "::add-mask::$garage_rpc_secret"
+          echo "::add-mask::$garage_admin_token"
+          echo "::add-mask::$garage_metrics_token"
+          echo "::add-mask::$access_key"
+          echo "::add-mask::$secret_key"
+          echo "::add-mask::$storage_token"
 
           cat > deploy/garage/.env <<EOF
           GARAGE_RPC_SECRET=$garage_rpc_secret
