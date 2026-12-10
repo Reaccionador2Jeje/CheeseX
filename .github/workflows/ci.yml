@@ -60,7 +60,7 @@ jobs:
         with:
           dotnet-version: "8.0.x"
       - name: Install WiX Toolset
-        run: dotnet tool install --global wix
+        run: dotnet tool install --global wix --version 4.0.5
       - name: Resolve Go dependencies
         run: go mod tidy
       - name: Build Windows provider binary and MSI
@@ -76,7 +76,7 @@ jobs:
           go build -trimpath -o dist/cheesex-node.exe ./cmd/cheesex-node
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $binary = (Resolve-Path "dist/cheesex-node.exe").Path
-          wix build -arch $env:WIX_ARCH "-dProductVersion=0.1.7" "-dBinaryPath=$binary" -o "dist/cheesex-node-$env:GOARCH.msi" installer/windows/Product.wxs
+          wix build -arch $env:WIX_ARCH "-d" "ProductVersion=0.1.7" "-d" "BinaryPath=$binary" -o "dist/cheesex-node-$env:GOARCH.msi" installer/windows/Product.wxs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   macos-pkg-check:
