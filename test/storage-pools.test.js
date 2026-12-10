@@ -130,7 +130,7 @@ class FakeD1 {
       return { meta: { changes: 1 } };
     }
     if (sql.startsWith("INSERT INTO storage_members")) {
-      const [id, pool_id, provider_id, , rpc_address, zone, capacity_bytes,
+      const [id, pool_id, provider_id, rpc_address, zone, capacity_bytes,
         last_seen_at, created_at, updated_at] = p;
       this.members.set(id, { id, pool_id, provider_id, garage_node_id: null,
         rpc_address, zone, capacity_bytes, status: "provisioning", last_seen_at, created_at, updated_at });
