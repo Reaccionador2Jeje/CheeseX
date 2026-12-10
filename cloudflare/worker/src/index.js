@@ -261,6 +261,7 @@ async function cxviLinuxAPI(request, env, url) {
     if (!(await providerAuthorized(request, env, providerId))) return json({ error: "invalid provider credentials" }, 401);
     const provider = await env.DB.prepare("SELECT platform,updated_at FROM providers WHERE id=?").bind(providerId).first();
     if (!provider || provider.platform !== "linux" || Date.now() - Date.parse(provider.updated_at) > 90000) return json({ error: "provider is not an online Linux node" }, 409);
+    await env.DB.prepare("UPDATE cxvi_linux_jobs SET status='queued',provider_id=NULL,claimed_at=NULL,updated_at=? WHERE provider_id=? AND status='claimed' AND datetime(claimed_at) < datetime('now','-5 minutes')").bind(new Date().toISOString(),providerId).run();
     const job = await env.DB.prepare("SELECT id,tower_id,distro,image,cpu_milli,memory_mib FROM cxvi_linux_jobs WHERE provider_id=? AND status='queued' ORDER BY created_at LIMIT 1").bind(providerId).first();
     if (!job) return json({ job: null });
     const now = new Date().toISOString();
