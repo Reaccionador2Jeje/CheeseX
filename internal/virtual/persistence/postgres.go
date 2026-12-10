@@ -114,6 +114,22 @@ func (p *Postgres) SelectLinux(ctx context.Context, towerID, distroID string, ac
  return p.GetTower(ctx,towerID)
 }
 
+
+func (p *Postgres) SetLinuxRuntime(ctx context.Context,towerID string,status towers.LinuxStatus,containerID,actor string) (towers.Tower,error) {
+	switch status { case towers.LinuxSelected,towers.LinuxQueued,towers.LinuxRunning,towers.LinuxStopped,towers.LinuxFailed: default:return towers.Tower{},fmt.Errorf("%w: invalid Linux runtime status",towers.ErrInvalidTower) }
+	tx,err:=p.pool.BeginTx(ctx,pgx.TxOptions{});if err!=nil{return towers.Tower{},err};defer tx.Rollback(ctx)
+	var distro string
+	err=tx.QueryRow(ctx,`SELECT COALESCE(linux_distro,'') FROM cxvi_towers WHERE id=$1 FOR UPDATE`,towerID).Scan(&distro)
+	if errors.Is(err,pgx.ErrNoRows){return towers.Tower{},ErrNotFound};if err!=nil{return towers.Tower{},err}
+	if distro==""{return towers.Tower{},fmt.Errorf("%w: select a Linux distribution first",ErrConflict)}
+	_,err=tx.Exec(ctx,`UPDATE cxvi_towers SET linux_status=$2,linux_container_id=NULLIF($3,''),updated_at=now() WHERE id=$1`,towerID,string(status),containerID)
+	if err!=nil{return towers.Tower{},err}
+	_,err=tx.Exec(ctx,`INSERT INTO cxvi_tower_events (tower_id,event_type,actor_service_id,details) VALUES ($1,'linux.runtime.updated',NULLIF($2,''),jsonb_build_object('status',$3,'container_id',NULLIF($4,'')))`,towerID,actor,string(status),containerID)
+	if err!=nil{return towers.Tower{},err}
+	if err=tx.Commit(ctx);err!=nil{return towers.Tower{},err}
+	return p.GetTower(ctx,towerID)
+}
+
 func (p *Postgres) Allocate(ctx context.Context, towerID string, allocation towers.Allocation, actor string) (towers.Tower,error) {
 	tx,err:=p.pool.BeginTx(ctx,pgx.TxOptions{})
 	if err!=nil{return towers.Tower{},err}
