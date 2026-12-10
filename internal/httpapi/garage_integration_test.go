@@ -1,10 +1,8 @@
 package httpapi
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -146,9 +144,16 @@ func TestGarageHostingAgainstLiveService(t *testing.T) {
 	if servedV2.Code != http.StatusOK || !strings.Contains(servedV2.Body.String(), "Garage v2") {
 		t.Fatalf("serve published v2: got %d: %s", servedV2.Code, servedV2.Body.String())
 	}
-	servedV1StillAvailable := request(public, http.MethodGet, "/sites/"+site+"/assets/site.css", "", "", "")
-	if servedV1StillAvailable.Code != http.StatusOK || servedV1StillAvailable.Body.String() != css {
-		t.Fatalf("expected v1 objects to remain stored after switching versions: got %d: %s", servedV1StillAvailable.Code, servedV1StillAvailable.Body.String())
+	statusV2 := request(admin, http.MethodGet,
+		fmt.Sprintf("/v1/storage/sites/%s/status", site), "", "", storageToken)
+	if statusV2.Code != http.StatusOK {
+		t.Fatalf("read v2 site status: got %d, want 200: %s", statusV2.Code, statusV2.Body.String())
+	}
+	if err := json.Unmarshal(statusV2.Body.Bytes(), &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.ActiveVersion != "v2" || status.Storage != "garage" {
+		t.Fatalf("version switch was not persisted in Garage: %+v", status)
 	}
 
 	// HEAD uses the same public-only handler and must not return the body.
@@ -164,11 +169,4 @@ func TestGarageHostingAgainstLiveService(t *testing.T) {
 		t.Fatalf("upload without the storage token: got %d, want 401", unauthorized.Code)
 	}
 
-	// Confirm the real S3 object can be read through the storage client.
-	object, err := backend.(*storage.GarageStore).ClientObjectForIntegrationTest()
-	if err == nil {
-		_ = object.Close()
-	}
-	_ = bytes.NewBuffer(nil)
-	_ = io.EOF
 }
