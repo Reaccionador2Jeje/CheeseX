@@ -273,6 +273,86 @@ func WriteGarageConfig(configPath, output, metadataDir, dataDir string) error {
 	return nil
 }
 
+func WriteGarageComposeEnv(configPath, output, metadataHostDir, dataHostDir string, bootstrap bool) error {
+	providerPath, err := DefaultConfigPath(configPath)
+	if err != nil {
+		return err
+	}
+	creds, err := loadCredentials(providerPath)
+	if err != nil {
+		return fmt.Errorf("load provider credentials: %w", err)
+	}
+	member := creds.Storage
+	if member == nil || member.S3AccessKey == "" || member.S3SecretKey == "" ||
+		member.S3Bucket == "" || member.RPCSecret == "" {
+		return errors.New("provider has not accepted a complete Storage invitation")
+	}
+	garageConfig, err := DefaultGarageConfigPath(configPath)
+	if err != nil {
+		return err
+	}
+	garageConfig, err = filepath.Abs(garageConfig)
+	if err != nil {
+		return err
+	}
+	if metadataHostDir == "" {
+		metadataHostDir = filepath.Join(filepath.Dir(garageConfig), "meta")
+	}
+	if dataHostDir == "" {
+		dataHostDir = filepath.Join(filepath.Dir(garageConfig), "data")
+	}
+	metadataHostDir, err = filepath.Abs(metadataHostDir)
+	if err != nil {
+		return err
+	}
+	dataHostDir, err = filepath.Abs(dataHostDir)
+	if err != nil {
+		return err
+	}
+	if output == "" {
+		output = filepath.Join(filepath.Dir(garageConfig), "compose.env")
+	}
+	if err := os.MkdirAll(filepath.Dir(output), 0700); err != nil {
+		return err
+	}
+
+	var builder strings.Builder
+	fmt.Fprintf(&builder, "CHEESEX_GARAGE_CONFIG=%s\n", strconv.Quote(garageConfig))
+	fmt.Fprintf(&builder, "CHEESEX_GARAGE_META_DIR=%s\n", strconv.Quote(metadataHostDir))
+	fmt.Fprintf(&builder, "CHEESEX_GARAGE_DATA_DIR=%s\n", strconv.Quote(dataHostDir))
+	if bootstrap {
+		fmt.Fprintf(&builder, "GARAGE_DEFAULT_ACCESS_KEY=%s\n", strconv.Quote(member.S3AccessKey))
+		fmt.Fprintf(&builder, "GARAGE_DEFAULT_SECRET_KEY=%s\n", strconv.Quote(member.S3SecretKey))
+		fmt.Fprintf(&builder, "GARAGE_DEFAULT_BUCKET=%s\n", strconv.Quote(member.S3Bucket))
+	}
+
+	tmp, err := os.CreateTemp(filepath.Dir(output), ".garage-compose-*.env")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.WriteString(builder.String()); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, output); err != nil {
+		return err
+	}
+	return nil
+}
+
 func validRPCAddress(address string) bool {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil || host == "" || port != "3901" {
