@@ -1,3 +1,5 @@
+import { storageAPI, providerStorageAPI } from "./storage.js";
+
 const corsHeaders = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET,POST,PUT,OPTIONS",
@@ -210,6 +212,14 @@ async function serveStaticSite(request, env, url) {
 
 async function api(request, env, url) {
   const path = url.pathname;
+  if (path.startsWith("/v1/storage/")) {
+    const result = await storageAPI(request, env, url);
+    if (result) return result;
+  }
+  if (/^\\/v1\\/providers\\/[^/]+\\/storage\\//.test(path)) {
+    const result = await providerStorageAPI(request, env, url);
+    if (result) return result;
+  }
   if (path.startsWith("/v1/hosting/") || /\/jobs\//.test(path)) {
     const result = await hostingAPI(request, env, url);
     if (result) return result;
