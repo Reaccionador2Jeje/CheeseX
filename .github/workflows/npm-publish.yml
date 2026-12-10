@@ -191,11 +191,6 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: cheesex-installer-*
-          path: dist
-          merge-multiple: true
       - name: Publish native binaries and installers before NPM
         uses: softprops/action-gh-release@v2
         with:
