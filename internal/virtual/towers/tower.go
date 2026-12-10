@@ -58,6 +58,7 @@ const (
  LinuxSelected LinuxStatus = "selected"
  LinuxQueued LinuxStatus = "queued"
  LinuxRunning LinuxStatus = "running"
+ LinuxStopped LinuxStatus = "stopped"
  LinuxFailed LinuxStatus = "failed"
 )
 
@@ -102,7 +103,7 @@ func (t Tower) Validate() error {
  if t.Capacity.CPUMilli<=0 || t.Capacity.MemoryMiB<=0 { return fmt.Errorf("%w: tower capacity must include positive CPU and memory",ErrInvalidTower) }
  if t.Mode==ModeDedicated && strings.TrimSpace(t.OwnerServiceID)=="" { return fmt.Errorf("%w: dedicated towers require an owner service",ErrInvalidTower) }
  if t.Mode==ModeShared && t.OwnerServiceID!="" { return fmt.Errorf("%w: shared towers cannot have an exclusive owner",ErrInvalidTower) }
- if t.LinuxDistro == "" { if t.LinuxImage != "" || t.LinuxVersion != "" || (t.LinuxStatus != "" && t.LinuxStatus != LinuxNotSelected) { return fmt.Errorf("%w: Linux image and version require a selected distribution",ErrInvalidTower) } } else { distro,err:=ResolveLinuxDistro(t.LinuxDistro); if err!=nil{return err}; if t.LinuxImage!=distro.Image || t.LinuxVersion!=distro.Version{return fmt.Errorf("%w: Linux image/version do not match selected distribution",ErrInvalidTower)}; switch t.LinuxStatus {case LinuxSelected,LinuxQueued,LinuxRunning,LinuxFailed: default:return fmt.Errorf("%w: invalid Linux status",ErrInvalidTower)} }
+ if t.LinuxDistro == "" { if t.LinuxImage != "" || t.LinuxVersion != "" || (t.LinuxStatus != "" && t.LinuxStatus != LinuxNotSelected) { return fmt.Errorf("%w: Linux image and version require a selected distribution",ErrInvalidTower) } } else { distro,err:=ResolveLinuxDistro(t.LinuxDistro); if err!=nil{return err}; if t.LinuxImage!=distro.Image || t.LinuxVersion!=distro.Version{return fmt.Errorf("%w: Linux image/version do not match selected distribution",ErrInvalidTower)}; switch t.LinuxStatus {case LinuxSelected,LinuxQueued,LinuxRunning,LinuxStopped,LinuxFailed: default:return fmt.Errorf("%w: invalid Linux status",ErrInvalidTower)} }
 
  seenNodes:=make(map[string]struct{},len(t.Members))
  for _,m:=range t.Members { id:=strings.TrimSpace(m.NodeID); if id=="" { return fmt.Errorf("%w: member node_id is required",ErrInvalidTower) }; if _,ok:=seenNodes[id];ok{return ErrDuplicateMember};seenNodes[id]=struct{}{} }
