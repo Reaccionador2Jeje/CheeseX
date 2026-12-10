@@ -35,6 +35,7 @@ func Open(ctx context.Context, databaseURL string) (*Postgres, error) {
 func (p *Postgres) Close() { if p != nil && p.pool != nil { p.pool.Close() } }
 
 func (p *Postgres) CreateTower(ctx context.Context, tower towers.Tower, actor string) (towers.Tower, error) {
+	if strings.TrimSpace(tower.ID) == "" { tower.ID = "pending" } // The database assigns the permanent UUID.
 	if err := tower.Validate(); err != nil { return towers.Tower{}, err }
 	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil { return towers.Tower{}, err }
