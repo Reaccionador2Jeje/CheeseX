@@ -58,7 +58,6 @@ func (e *Engine) StartLinuxTower(ctx context.Context, towerID, distroID string, 
 		"--label","cheesex.tower_id="+towerID,
 		"--label","cheesex.linux.distro="+distro.ID,
 		"--restart","unless-stopped",
-		"--read-only",
 		"--cpus",cpu,
 		"--memory",memory,
 		"--memory-swap",memory,
@@ -80,7 +79,8 @@ func (e *Engine) LinuxTowerStatus(ctx context.Context,towerID string) (LinuxTowe
 	if err!=nil{return LinuxTowerRuntime{},err}
 	parts:=strings.Split(strings.TrimSpace(out),"|")
 	if len(parts)!=4 || parts[2]!="true" {return LinuxTowerRuntime{},ErrLinuxTowerNotManaged}
-	return LinuxTowerRuntime{TowerID:towerID,ContainerID:parts[0],Name:name,State:parts[1],Distro:parts[3]},nil
+	distro,err:=towers.ResolveLinuxDistro(parts[3]);if err!=nil{return LinuxTowerRuntime{},err}
+	return LinuxTowerRuntime{TowerID:towerID,ContainerID:parts[0],Name:name,State:parts[1],Distro:parts[3],Image:distro.Image},nil
 }
 
 func (e *Engine) StopLinuxTower(ctx context.Context,towerID string) error {
