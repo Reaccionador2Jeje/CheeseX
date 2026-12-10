@@ -88,6 +88,11 @@ type Tower struct {
  Capacity Resources `json:"capacity"`
  Members []Member `json:"members"`
  Allocations []Allocation `json:"allocations"`
+ LinuxDistro string `json:"linux_distro,omitempty"`
+ LinuxVersion string `json:"linux_version,omitempty"`
+ LinuxImage string `json:"linux_image,omitempty"`
+ LinuxStatus LinuxStatus `json:"linux_status"`
+ LinuxContainerID string `json:"linux_container_id,omitempty"`
 }
 
 func (t Tower) Validate() error {
