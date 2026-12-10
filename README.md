@@ -61,18 +61,9 @@ Supported native binaries: Linux x64/ARM64, Windows x64/ARM64, macOS x64/ARM64 a
 
 **Android with Ubuntu `proot-distro`:** when you run Node.js inside the Ubuntu environment, it normally reports `linux/arm64`, so CheeseX selects the Linux ARM64 binary—not the Android/Termux binary. This is intentional: the Ubuntu userspace needs the Linux build. The Android/Termux binary is selected only when the CLI runs directly in Termux. The Android kernel and proot limitations still apply; this does not provide Docker or full systemd support inside proot.
 
-Before the matching GitHub Release exists, you can build the Linux ARM64 provider directly from a source checkout inside Ubuntu (Go 1.23+ required):
+The package's `postinstall` hook automatically downloads the matching native executable from the GitHub Release and verifies its SHA-256 checksum. No Go toolchain, repository clone, ZIP download, manual extraction or local compilation is required. The NPM publication workflow creates the matching GitHub Release first and publishes the NPM package only after all native binaries and checksum files are available.
 
-```sh
-cd CheeseX
-go mod tidy
-mkdir -p vendor
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o vendor/cheesex-node-linux-arm64 ./cmd/cheesex-node
-chmod 755 vendor/cheesex-node-linux-arm64
-node bin/cheesex-node.js version
-```
-
-This source-build path is for testing a cloned repository. It does not repair a separately installed global NPM package. Once the matching GitHub Release is published, install the official package normally with `npm install --global cheesex-cli`.
+For Ubuntu running inside Termux `proot-distro`, run the install command from inside Ubuntu. Node reports `linux/arm64` there, so the installer selects the Linux ARM64 executable. If you run Node directly in Termux, it selects the Android ARM64 executable.
 
 Commands currently available:
 
@@ -92,16 +83,16 @@ CHEESEX_API_URL=http://127.0.0.1:9780 cheesex api status
 
 Run `cheesex update-self` to install the latest published version globally through NPM. This command requires the package to be published and NPM to be available. The CLI is a client for the Control Plane; it does not run workloads locally or bypass provider authorization. The NPM package source lives in `package.json` and `bin/cheesex.js`.
 
-The NPM CLI and its native binaries are released together. For version 0.1.5, after merging the release changes into `main`, create and push the matching CLI tag:
+The NPM CLI and its native binaries are released together. For version 0.1.6, after merging the release changes into `main`, create and push the matching CLI tag:
 
 ```sh
 git checkout main
 git pull --ff-only
-git tag cli-v0.1.5
-git push origin cli-v0.1.5
+git tag cli-v0.1.6
+git push origin cli-v0.1.6
 ```
 
-The `Publish CheeseX Node and NPM CLI` workflow checks that the tag matches `package.json`, builds all supported native targets, publishes GitHub Release `v0.1.5` with SHA-256 files, and only then publishes `cheesex-cli@0.1.5` to NPM using Trusted Publishing. **Do not publish the NPM package separately**; that would recreate a package whose native download does not exist. The `cheesex-node` launcher also attempts a checksum-verified repair if its local executable is missing.
+The `Publish CheeseX Node and NPM CLI` workflow checks that the tag matches `package.json`, builds all supported native targets, publishes GitHub Release `v0.1.6` with SHA-256 files, and only then publishes `cheesex-cli@0.1.6` to NPM using Trusted Publishing. **Do not publish the NPM package separately**; that would recreate a package whose native download does not exist. The `cheesex-node` launcher also attempts a checksum-verified repair if its local executable is missing.
 
 ### Android provider (Termux)
 
