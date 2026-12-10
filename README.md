@@ -95,6 +95,7 @@ Keep Termux running and configure Android battery settings to avoid restricting 
 Requires Go 1.23 or newer.
 
 ```sh
+go mod tidy
 go test ./...
 go build -o cheesex-node ./cmd/cheesex-node
 ./cheesex-node doctor
