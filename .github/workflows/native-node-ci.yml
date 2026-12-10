@@ -1,0 +1,107 @@
+name: CheeseX Node CI
+
+on:
+  push:
+    branches:
+      - main
+      - feature/node-local-hosting-storage
+    paths:
+      - "cmd/**"
+      - "internal/**"
+      - "go.mod"
+      - "go.sum"
+      - "package.json"
+      - "bin/**"
+      - "scripts/**"
+      - "lib/**"
+      - "test/**"
+      - "test-support/**"
+      - ".github/workflows/native-node-ci.yml"
+  pull_request:
+    paths:
+      - "cmd/**"
+      - "internal/**"
+      - "go.mod"
+      - "go.sum"
+      - "package.json"
+      - "bin/**"
+      - "scripts/**"
+      - "lib/**"
+      - "test/**"
+      - "test-support/**"
+      - ".github/workflows/native-node-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cli-tests:
+    name: Node CLI tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run CLI tests
+        run: npm test
+      - name: Validate npm package
+        run: npm pack --dry-run
+
+  go-tests:
+    name: Go tests and vet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+          cache: true
+      - name: Download Go modules
+        run: go mod download
+      - name: Test Go packages
+        run: go test -mod=mod ./...
+      - name: Run Go vet
+        run: go vet -mod=mod ./...
+
+  linux-arm64:
+    name: Build and smoke-test Linux ARM64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+          cache: true
+      - name: Download Go modules
+        run: go mod download
+      - name: Cross-compile CheeseX Node
+        env:
+          GOOS: linux
+          GOARCH: arm64
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist
+          go build -mod=mod -trimpath -ldflags="-s -w" \
+            -o dist/cheesex-node-linux-arm64 ./cmd/cheesex-node
+          file dist/cheesex-node-linux-arm64
+          sha256sum dist/cheesex-node-linux-arm64 > dist/cheesex-node-linux-arm64.sha256
+      - name: Enable ARM64 emulation
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - name: Run ARM64 binary version smoke test
+        run: |
+          docker run --rm --platform linux/arm64 \
+            -v "$PWD/dist:/dist:ro" alpine:3.21 \
+            /dist/cheesex-node-linux-arm64 version
+      - name: Upload Linux ARM64 test binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: cheesex-node-linux-arm64-ci
+          path: |
+            dist/cheesex-node-linux-arm64
+            dist/cheesex-node-linux-arm64.sha256
+          if-no-files-found: error
+          retention-days: 14
