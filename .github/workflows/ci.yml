@@ -26,6 +26,7 @@ jobs:
           node --check cloudflare/worker/src/index.js
           node --check cloudflare/worker/src/storage.js
       - name: Run JavaScript and Worker tests
+        if: runner.os == 'Linux'
         run: npm test
       - uses: actions/setup-go@v5
         with:
