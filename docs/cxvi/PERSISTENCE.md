@@ -19,6 +19,8 @@ All routes require `Authorization: Bearer $CHEESEX_CXVI_TOKEN`.
 - `GET /v1/towers`: list towers.
 - `GET /v1/towers/{id}`: retrieve a tower, its members and allocations.
 - `POST /v1/towers/{id}/allocations`: reserve a service's logical CPU and memory quota.
+- `GET /v1/linux/distros`: list the allowlisted Linux container distributions.
+- `PUT /v1/towers/{id}/linux`: select a Linux distribution for a tower.
 
 Create request example:
 
@@ -30,8 +32,18 @@ Create request example:
 }
 ```
 
-Dedicated towers require `owner_service_id`; shared towers reject it. CPU uses millicores (1000 = one logical CPU), memory uses MiB. Allocation is serialized with a PostgreSQL row lock so concurrent requests cannot over-allocate one tower. Each create/allocation operation writes an audit event in the same transaction.
+Dedicated towers require `owner_service_id`; shared towers reject it. CPU uses millicores (1000 = one logical CPU), memory uses MiB. Allocation is serialized with a PostgreSQL row lock so concurrent requests cannot over-allocate one tower. Each create/allocation/Linux selection operation writes an audit event in the same transaction.
+
+Select a distribution:
+
+```json
+{
+  "distro": "ubuntu"
+}
+```
+
+The initial allowlist maps `ubuntu`, `debian`, `alpine`, `fedora`, and `arch` to fixed image references maintained by CheeseX. Clients cannot submit arbitrary image names. Apply `migrations/cxvi/0002_linux_towers.sql` to the CXVI Neon database before using this endpoint.
 
 ## Scope and safety
 
-A tower is a logical capacity boundary, not a machine merger. Allocations are quotas; this release does not deploy workloads, combine physical RAM, or make provider nodes execute remote tasks. Provider membership and scheduler placement integration are subsequent milestones.
+A tower is a logical capacity boundary, not a machine merger. Linux selection records a container profile with status `selected`; it does not yet start Docker or claim the distro is running. Allocations are quotas; this release does not combine physical RAM or execute remote tasks. Provider placement, job delivery, container startup, and runtime status reporting remain subsequent milestones. The authenticated Go CXVI API is currently node-local; public Worker integration is not included.
