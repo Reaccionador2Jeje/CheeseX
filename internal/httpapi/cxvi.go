@@ -1,0 +1,87 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/Reaccionador2Jeje/CheeseX/internal/virtual/persistence"
+	"github.com/Reaccionador2Jeje/CheeseX/internal/virtual/towers"
+)
+
+type cxviRepository interface {
+	CreateTower(context.Context, towers.Tower, string) (towers.Tower,error)
+	ListTowers(context.Context) ([]towers.Tower,error)
+	GetTower(context.Context,string) (towers.Tower,error)
+	Allocate(context.Context,string,towers.Allocation,string) (towers.Tower,error)
+}
+
+func mountCXVI(mux *http.ServeMux) {
+	databaseURL:=strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	token:=strings.TrimSpace(os.Getenv("CHEESEX_CXVI_TOKEN"))
+	var repo cxviRepository
+	if databaseURL!="" {
+		ctx,cancel:=context.WithTimeout(context.Background(),8*time.Second)
+		store,err:=persistence.Open(ctx,databaseURL)
+		cancel()
+		if err!=nil { log.Printf("CXVI persistence unavailable: %v",err) } else { repo=store }
+	}
+	authorized:=func(w http.ResponseWriter,r *http.Request) bool {
+		if token=="" { writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"CXVI API is disabled; configure CHEESEX_CXVI_TOKEN"});return false }
+		if !validBearer(r,token) { writeJSON(w,http.StatusUnauthorized,map[string]string{"error":"invalid CXVI credentials"});return false }
+		if repo==nil { writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"CXVI PostgreSQL is unavailable; check DATABASE_URL and database connectivity"});return false }
+		return true
+	}
+	mux.HandleFunc("GET /v1/towers",func(w http.ResponseWriter,r *http.Request){
+		if !authorized(w,r){return}
+		items,err:=repo.ListTowers(r.Context());if err!=nil{writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"could not list virtual towers"});return}
+		writeJSON(w,http.StatusOK,map[string]any{"towers":items})
+	})
+	mux.HandleFunc("POST /v1/towers",func(w http.ResponseWriter,r *http.Request){
+		if !authorized(w,r){return}
+		var input struct {
+			Name string `json:"name"`
+			Mode towers.Mode `json:"mode"`
+			OwnerServiceID string `json:"owner_service_id"`
+			Capacity towers.Resources `json:"capacity"`
+			Members []towers.Member `json:"members"`
+			Allocations []towers.Allocation `json:"allocations"`
+		}
+		if err:=decodeBody(w,r,&input);err!=nil{writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid tower payload"});return}
+		tower:=towers.Tower{Name:strings.TrimSpace(input.Name),Mode:input.Mode,Status:towers.StatusProvisioning,OwnerServiceID:strings.TrimSpace(input.OwnerServiceID),Capacity:input.Capacity,Members:input.Members,Allocations:input.Allocations}
+		created,err:=repo.CreateTower(r.Context(),tower,"control-plane")
+		if err!=nil{cxviError(w,err);return}
+		writeJSON(w,http.StatusCreated,map[string]any{"tower":created})
+	})
+	mux.HandleFunc("GET /v1/towers/{id}",func(w http.ResponseWriter,r *http.Request){
+		if !authorized(w,r){return}
+		item,err:=repo.GetTower(r.Context(),r.PathValue("id"));if err!=nil{cxviError(w,err);return}
+		writeJSON(w,http.StatusOK,map[string]any{"tower":item})
+	})
+	mux.HandleFunc("POST /v1/towers/{id}/allocations",func(w http.ResponseWriter,r *http.Request){
+		if !authorized(w,r){return}
+		var input towers.Allocation
+		if err:=decodeBody(w,r,&input);err!=nil{writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid allocation payload"});return}
+		item,err:=repo.Allocate(r.Context(),r.PathValue("id"),input,"control-plane")
+		if err!=nil{cxviError(w,err);return}
+		writeJSON(w,http.StatusCreated,map[string]any{"tower":item})
+	})
+}
+
+func cxviError(w http.ResponseWriter,err error) {
+	switch {
+	case errors.Is(err,persistence.ErrNotFound):
+		writeJSON(w,http.StatusNotFound,map[string]string{"error":err.Error()})
+	case errors.Is(err,persistence.ErrConflict),errors.Is(err,towers.ErrCapacityExceeded),errors.Is(err,towers.ErrDuplicateService):
+		writeJSON(w,http.StatusConflict,map[string]string{"error":err.Error()})
+	case errors.Is(err,towers.ErrInvalidTower),errors.Is(err,towers.ErrDuplicateMember):
+		writeJSON(w,http.StatusUnprocessableEntity,map[string]string{"error":err.Error()})
+	default:
+		log.Printf("CXVI request failed: %v",err)
+		writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"CXVI operation failed"})
+	}
+}
