@@ -22,8 +22,8 @@ CREATE TABLE IF NOT EXISTS storage_invites (
   zone TEXT NOT NULL,
   rpc_address TEXT NOT NULL,
   capacity_bytes INTEGER NOT NULL CHECK (capacity_bytes > 0),
-  s3_credentials_ciphertext TEXT NOT NULL,
-  s3_credentials_iv TEXT NOT NULL,
+  s3_credentials_ciphertext TEXT,
+  s3_credentials_iv TEXT,
   expires_at TEXT NOT NULL,
   consumed_at TEXT,
   created_at TEXT NOT NULL
@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS storage_members (
   rpc_address TEXT NOT NULL,
   zone TEXT NOT NULL,
   capacity_bytes INTEGER NOT NULL CHECK (capacity_bytes > 0),
+  s3_credentials_ciphertext TEXT,
+  s3_credentials_iv TEXT,
   status TEXT NOT NULL DEFAULT 'provisioning'
     CHECK (status IN ('provisioning', 'pending_layout', 'active', 'removed')),
   last_seen_at TEXT,
