@@ -21,6 +21,10 @@ All routes require `Authorization: Bearer $CHEESEX_CXVI_TOKEN`.
 - `POST /v1/towers/{id}/allocations`: reserve a service's logical CPU and memory quota.
 - `GET /v1/linux/distros`: list the allowlisted Linux container distributions.
 - `PUT /v1/towers/{id}/linux`: select a Linux distribution for a tower.
+- `POST /v1/towers/{id}/linux/start`: pull (if needed) and start its Linux container on the node receiving the request.
+- `POST /v1/towers/{id}/linux/stop`: stop the local Linux container without deleting it.
+- `GET /v1/towers/{id}/linux/runtime`: inspect the local Docker container.
+- `DELETE /v1/towers/{id}/linux/container`: remove the local container so the tower can be recreated with another distro.
 
 Create request example:
 
@@ -46,4 +50,4 @@ The initial allowlist maps `ubuntu`, `debian`, `alpine`, `fedora`, and `arch` to
 
 ## Scope and safety
 
-A tower is a logical capacity boundary, not a machine merger. Linux selection records a container profile with status `selected`; it does not yet start Docker or claim the distro is running. Allocations are quotas; this release does not combine physical RAM or execute remote tasks. Provider placement, job delivery, container startup, and runtime status reporting remain subsequent milestones. The authenticated Go CXVI API is currently node-local; public Worker integration is not included.
+A tower is a logical capacity boundary, not a machine merger. Linux selection records a container profile with status `selected`; it does not yet start Docker or claim the distro is running. Allocations are quotas; this release does not combine physical RAM or execute remote tasks. Provider placement, job delivery, container startup, and runtime status reporting remain subsequent milestones. The authenticated Go CXVI API is currently node-local; public Worker integration and remote provider dispatch are not included. The start/stop/runtime endpoints operate on the Docker Engine of the CheeseX Node that receives the request; they do not yet schedule to another provider. Containers have CPU/RAM limits, no published ports, a read-only root filesystem, dropped Linux capabilities, a PID limit, and Docker bridge networking for outbound package downloads.
