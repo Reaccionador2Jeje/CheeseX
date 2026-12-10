@@ -216,8 +216,8 @@ async function api(request, env, url) {
     const result = await storageAPI(request, env, url);
     if (result) return result;
   }
-  if (/^\\/v1\\/providers\\/[^/]+\\/storage\\//.test(path)) {
   if (/^\/v1\/providers\/[^/]+\/storage\//.test(path)) {
+    const result = await providerStorageAPI(request, env, url);
     if (result) return result;
   }
   if (path.startsWith("/v1/hosting/") || /\/jobs\//.test(path)) {
