@@ -56,6 +56,21 @@ func DefaultConfigPath(configPath string) (string, error) {
 	return filepath.Join(dir, "CheeseX", "provider.json"), nil
 }
 
+func DefaultGarageConfigPath(configPath string) (string, error) {
+	dir, err := filepath.Abs(filepath.Dir(configPath))
+	if err != nil {
+		return "", err
+	}
+	if configPath == "" {
+		userDir, err := os.UserConfigDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(userDir, "CheeseX")
+	}
+	return filepath.Join(dir, "garage", "garage.toml"), nil
+}
+
 func JoinStorage(ctx context.Context, configPath, invitationCode string) (*StorageMembership, error) {
 	path, err := DefaultConfigPath(configPath)
 	if err != nil {
@@ -190,11 +205,10 @@ func WriteGarageConfig(configPath, output, metadataDir, dataDir string) error {
 		dataDir = "/var/lib/garage/data"
 	}
 	if output == "" {
-		dir, e := os.UserConfigDir()
-		if e != nil {
-			return e
+		output, err = DefaultGarageConfigPath(configPath)
+		if err != nil {
+			return err
 		}
-		output = filepath.Join(dir, "CheeseX", "garage", "garage.toml")
 	}
 	if err := os.MkdirAll(filepath.Dir(output), 0700); err != nil {
 		return err
@@ -231,7 +245,6 @@ func WriteGarageConfig(configPath, output, metadataDir, dataDir string) error {
 	builder.WriteString("api_bind_addr = \"127.0.0.1:3900\"\n")
 	fmt.Fprintf(&builder, "s3_region = %s\n", strconv.Quote(member.S3Region))
 	fmt.Fprintf(&builder, "public_endpoint = %s\n", strconv.Quote(member.S3Endpoint))
-	builder.WriteString("\n[admin]\napi_bind_addr = \"127.0.0.1:3903\"\nmetrics_require_token = true\n")
 
 	tmp, err := os.CreateTemp(filepath.Dir(output), ".garage-*.toml")
 	if err != nil {
