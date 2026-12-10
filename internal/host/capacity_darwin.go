@@ -42,7 +42,7 @@ func memory() (uint64, uint64, error) {
 		}
 		name := strings.TrimSpace(line[:separator])
 		switch name {
-		case "Pages free", "Pages inactive", "Pages speculative", "Pages purgeable":
+		case "Pages free", "Pages inactive", "Pages speculative":
 			value := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(line[separator+1:]), "."))
 			value = strings.ReplaceAll(value, ".", "")
 			value = strings.ReplaceAll(value, ",", "")
