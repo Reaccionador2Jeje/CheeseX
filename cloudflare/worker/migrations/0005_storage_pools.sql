@@ -3,6 +3,8 @@ CREATE TABLE IF NOT EXISTS storage_pools (
   name TEXT NOT NULL UNIQUE,
   replication_factor INTEGER NOT NULL CHECK (replication_factor IN (1, 3)),
   s3_endpoint TEXT NOT NULL,
+  s3_bucket TEXT NOT NULL,
+  s3_region TEXT NOT NULL DEFAULT 'garage',
   rpc_secret_ciphertext TEXT NOT NULL,
   rpc_secret_iv TEXT NOT NULL,
   layout_version INTEGER NOT NULL DEFAULT 0 CHECK (layout_version >= 0),
@@ -20,6 +22,8 @@ CREATE TABLE IF NOT EXISTS storage_invites (
   zone TEXT NOT NULL,
   rpc_address TEXT NOT NULL,
   capacity_bytes INTEGER NOT NULL CHECK (capacity_bytes > 0),
+  s3_credentials_ciphertext TEXT NOT NULL,
+  s3_credentials_iv TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   consumed_at TEXT,
   created_at TEXT NOT NULL
