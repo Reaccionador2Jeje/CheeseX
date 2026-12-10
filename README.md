@@ -32,6 +32,21 @@ CheeseX is designed as a distributed cloud platform: compute, containers, storag
 
 The scheduler supports placement previews and **time-limited CPU/RAM reservations**. Reservations are stored in D1, account for existing active reservations, reject Android-only providers for Docker workload placement, and expire automatically for capacity calculations. Reservation creation, inspection and release require the operator-configured `SCHEDULER_TOKEN`. This is still not remote deployment: providers do not yet receive or execute workloads.
 
+## CXVI Virtual Infrastructure
+
+CXVI provides logical Shared and Dedicated Towers with CPU and memory quotas. Its Go domain model and PostgreSQL persistence adapter are implemented in `internal/virtual`; the Neon schema migration is `migrations/cxvi/0001_core.sql`.
+
+The local Go API exposes authenticated tower endpoints when `DATABASE_URL` and `CHEESEX_CXVI_TOKEN` are configured:
+
+- `POST /v1/towers`
+- `GET /v1/towers`
+- `GET /v1/towers/{id}`
+- `POST /v1/towers/{id}/allocations`
+
+See [CXVI persistence and API](docs/cxvi/PERSISTENCE.md) for configuration and request formats. Allocation writes lock the tower row in PostgreSQL before checking capacity, preventing concurrent over-allocation. The API fails closed when its token or database is unavailable.
+
+**Current boundary:** these endpoints are part of the Go node's loopback-only administration API. They are not yet wired into the public Cloudflare Worker Control Plane, and tower allocations are logical quotas rather than remote workload deployments. Provider placement and workload execution remain future integrations.
+
 ## Architecture
 
 - **Control plane:** API, provider enrollment, registry, service catalog and scheduler.
