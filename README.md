@@ -19,7 +19,7 @@ CheeseX is designed as a distributed cloud platform: compute, containers, storag
 ## Current implementation
 
 - Go-based CheeseX Node for Linux, Windows, macOS and Android (Termux on ARM64).
-- Provider-local versioned static-site storage with authenticated uploads, atomic publishing, path traversal protection and a separate read-only public file listener.
+- Garage-backed versioned static-site storage using its S3-compatible API, authenticated node uploads, active-version metadata and a separate read-only public file listener.
 - Persistent provider registry in Cloudflare D1 for the public Control Plane; JSON registry remains available for the local Go development API.
 - Enrollment protected by a control-plane bootstrap secret.
 - Per-provider random bearer tokens; only token hashes are stored.
@@ -34,6 +34,7 @@ The scheduler supports placement previews and **time-limited CPU/RAM reservation
 
 - **Control plane:** API, provider enrollment, registry, service catalog and scheduler.
 - **Provider nodes:** PC agents and Android Termux agents report capacity; Android providers are currently capacity-reporting nodes, not Docker workload hosts.
+- **Storage layer:** Garage object storage accessed through its S3 API; CheeseX keeps site identity, path validation, active-version metadata and node/API authorization.
 - **Workload layer:** containers, compute services, storage, databases, hosting and private networks.
 - **Dashboard:** public Cloudflare Worker dashboard for service catalog and provider network status.
 
@@ -108,7 +109,7 @@ export CHEESEX_ENROLLMENT_TOKEN="$(openssl rand -hex 32)"
 
 On Windows PowerShell, set `$env:CHEESEX_ENROLLMENT_TOKEN` before starting the service.
 
-The administration API listens on `127.0.0.1:9780` by default. Registry data is stored in the user's configuration directory under `CheeseX/registry.json`. Set `CHEESEX_STATE_DIR` to choose another state directory. Static files are stored under `CheeseX/storage`; set `CHEESEX_STORAGE_DIR` to choose another disk or mount point. Set `CHEESEX_STORAGE_TOKEN` to a long random value before using the storage upload and publish endpoints. The default maximum static file size is 10 MiB.
+The administration API listens on `127.0.0.1:9780` by default. Registry data is stored in the user's configuration directory under `CheeseX/registry.json`. Set `CHEESEX_STATE_DIR` to choose another state directory. CheeseX Storage requires a reachable Garage S3 endpoint and the CHEESEX_GARAGE_* settings documented below. Set CHEESEX_STORAGE_TOKEN to a long random value before using the upload and publish endpoints. The default maximum static asset size is 10 MiB.
 
 ## Connect a provider to CheeseX Cloud
 
@@ -164,7 +165,7 @@ Save the returned `provider_token` securely. It is not shown again.
 - Each enrolled provider receives an individual random token; only its SHA-256 hash is persisted.
 - Registry files are created with owner-only directory permissions where supported.
 - The local Docker runtime only manages workloads carrying CheeseX ownership labels; it does not expose a general-purpose host shell. Public remote workload dispatch is not enabled yet.
-- Static hosting writes only beneath the configured CheeseX storage root, rejects path traversal and escaping symlinks, and requires `CHEESEX_STORAGE_TOKEN` for write/publish operations.
+- Static Hosting validates site/version/path segments and requires `CHEESEX_STORAGE_TOKEN` for write/publish operations. Garage S3 credentials remain on the provider node and are never sent to browsers.
 - Before workload deployment is enabled, CheeseX still needs user identity, fine-grained authorization, quotas, audit logs, and stronger workload isolation. The current public API does not execute workloads or remote commands.
 
 ## License
@@ -172,79 +173,112 @@ Save the returned `provider_token` securely. It is not shown again.
 MIT (see [LICENSE](LICENSE)).
 
 
-## CheeseX Hosting and provider-local storage
+## CheeseX Storage and Hosting (Garage)
 
-Static site files are stored on the provider's own disk. The Control Plane does not store site assets and has no R2 binding. A provider can publish multiple versions and atomically switch the active version without uploading to a paid object-storage service.
+CheeseX uses Garage as its object-storage engine. Garage is an open-source, self-hosted, geo-distributed object store with an S3-compatible API. CheeseX connects to Garage using S3 Signature Version 4; the Go node uses the Apache-2.0 MinIO Go SDK as an S3 client. Garage itself is AGPL-3.0, so review its license obligations when offering modified versions as a network service.
 
-### Start a provider node
+### Local development Garage
 
-Configure a private storage token and start both the local administration API and the isolated static-file listener:
+The repository includes a pinned Garage 2.6.0 development deployment. It is deliberately single-node with replication factor 1: it has persistent Docker volumes, but it does not provide redundancy and must not be treated as a production cluster.
 
-```sh
-export CHEESEX_STORAGE_TOKEN="$(openssl rand -hex 32)"
+Create a private environment file and generate a different value for each secret:
+
+`sh
+cd deploy/garage
+cp .env.example .env
+openssl rand -hex 32   # GARAGE_RPC_SECRET
+openssl rand -hex 32   # GARAGE_ADMIN_TOKEN
+openssl rand -hex 32   # GARAGE_METRICS_TOKEN
+printf 'GK%s\n' "$(openssl rand -hex 16)"  # CHEESEX_GARAGE_ACCESS_KEY
+openssl rand -hex 32   # CHEESEX_GARAGE_SECRET_KEY
+openssl rand -hex 32   # CHEESEX_STORAGE_TOKEN
+`
+
+Paste each generated value into the corresponding field in .env. Keep .env private and never commit it.
+
+Start Garage:
+
+`sh
+docker compose up -d
+`
+
+Load the same settings into the CheeseX Node process:
+
+`sh
+set -a
+. ./.env
+set +a
 cheesex-node serve --listen 127.0.0.1:9780 --hosting-listen 127.0.0.1:9781
-```
+`
 
-Keep `CHEESEX_STORAGE_TOKEN` private. The administration API remains on loopback at port 9780. The optional hosting listener at port 9781 serves only published static files and accepts only GET/HEAD requests. Do not expose port 9780 to the public Internet.
+The S3 endpoint is published only on 127.0.0.1:3900 by the sample Compose file. Garage's admin API and RPC port are not published to the host.
 
-Storage defaults to `~/.config/CheeseX/storage` on Linux. Set `CHEESEX_STORAGE_DIR` before starting the node to place the data on another disk or mounted volume. The default per-file upload limit is 10 MiB and the default total storage quota is 10 GiB per node. Set `CHEESEX_STORAGE_MAX_BYTES` to a positive byte count before startup to change the node quota.
+### Garage settings used by CheeseX
 
-### Upload and publish a static site
+The CheeseX Node reads these environment variables:
 
-The examples below run on the provider machine or through a secure SSH port-forward to its loopback administration API. Replace the sample site slug and file paths with your own values.
+| Variable | Purpose |
+|---|---|
+| CHEESEX_GARAGE_ENDPOINT | Garage S3 URL, such as http://127.0.0.1:3900 or an HTTPS endpoint |
+| CHEESEX_GARAGE_ACCESS_KEY | S3 access-key ID created by Garage |
+| CHEESEX_GARAGE_SECRET_KEY | Corresponding S3 secret key |
+| CHEESEX_GARAGE_BUCKET | Existing bucket used by CheeseX (development default: cheesex-storage) |
+| CHEESEX_GARAGE_REGION | S3 region; Garage's configured region is garage |
+| CHEESEX_STORAGE_MAX_FILE_BYTES | Optional per-file limit in bytes; defaults to 10 MiB |
+| CHEESEX_STORAGE_TOKEN | Separate bearer token protecting the node's upload and publish API |
 
-```sh
+The S3 key and secret are used server-side by CheeseX Node only. They are not returned by the Control Plane and must never be embedded in a browser application. CHEESEX_STORAGE_TOKEN is a separate credential for callers that upload or publish files through the node API.
+
+The configured bucket must exist and the S3 key must have read/write access to it. The local Garage sample creates the access key and bucket on first boot using Garage's --default-bucket option. Existing deployments should create a dedicated bucket and a dedicated access key for CheeseX, then grant that key access only to that bucket.
+
+### Object layout and publishing
+
+CheeseX stores static assets in Garage object keys using this layout:
+
+`text
+sites/<site>/<version>/<relative-file-path>
+sites/<site>/.cheesex/active-version
+`
+
+Uploading a new version does not replace the live version. Publishing first verifies that the version contains index.html, then writes the active-version marker in Garage. The node serves only the selected version through its read-only Hosting listener. CheeseX versions are implemented with object-key prefixes; they do not depend on Garage bucket-versioning support.
+
+Upload and publish through the provider's loopback administration API (or a secure SSH port-forward):
+
+`sh
 mkdir -p site
 printf '<h1>Hello from CheeseX</h1>' > site/index.html
 
 curl --fail-with-body -X PUT \
   -H "Authorization: Bearer $CHEESEX_STORAGE_TOKEN" \
+  -H "Content-Type: text/html" \
   --upload-file site/index.html \
   http://127.0.0.1:9780/v1/storage/sites/my-site/versions/v1/index.html
 
 curl --fail-with-body -X POST \
   -H "Authorization: Bearer $CHEESEX_STORAGE_TOKEN" \
   http://127.0.0.1:9780/v1/storage/sites/my-site/versions/v1/publish
-```
 
-The published site is served by the isolated listener:
-
-```sh
 curl http://127.0.0.1:9781/sites/my-site/
-```
+`
 
-Upload a complete new version under a new version name (for example `v2`) and publish it only after all files, including `index.html`, have been uploaded. Publishing switches the active version atomically; previous versions remain on the provider disk.
+Upload all files under a new version name (for example v2) before publishing it. Old versions remain in Garage until a future retention/cleanup policy removes them.
 
-### Make a site reachable from the Internet
+### Production Garage clusters
 
-To serve a site publicly, the provider must make the static-only listener reachable through an HTTPS reverse proxy or an equivalent secure tunnel. For example, Caddy can proxy a hostname to the loopback listener:
+The Compose profile above is for local development only. For production, follow Garage's official multi-node deployment guide: https://garagehq.deuxfleurs.fr/documentation/cookbook/real-world/
 
-```caddyfile
-sites.example.com {
-    reverse_proxy 127.0.0.1:9781
-}
-```
+Use a consistent replication factor on every node and a factor of 3 only when at least three storage nodes can be placed in separate failure zones. All members must share the same RPC secret and have routable RPC addresses; do not expose the admin API publicly. Keep the S3 API behind HTTPS and restrict the Garage RPC port to cluster members.
 
-The path for this first implementation is `https://sites.example.com/sites/my-site/`. The reverse proxy must terminate HTTPS. Do not proxy the administration API on port 9780.
+A one-node Garage installation has no redundancy. Replication also consumes physical capacity: with three replicas, usable storage is lower than the sum of all provider disks. Providers must contribute persistent storage and reliable network connectivity; an offline provider cannot serve its own public listener, even though Garage can continue operating when its configured replica/zone availability allows it.
 
-Providers behind CGNAT or restrictive firewalls need an outbound tunnel or another public reverse proxy. CheeseX's Control Plane does not tunnel traffic to offline or unreachable providers. If the provider goes offline, its sites are unavailable until it returns. Custom-domain routing and automatic provider selection are not implemented yet.
+For Garage's full feature set, limitations and S3 API compatibility, see https://garagehq.deuxfleurs.fr/documentation/.
 
-### Cloudflare Control Plane
+### Public Hosting access
 
-The Worker remains responsible for provider enrollment, the service catalog, scheduling metadata and Hosting metadata. Deploy it without creating or binding an R2 bucket:
+The node's administration API remains on 127.0.0.1:9780. The optional listener on 127.0.0.1:9781 serves only published static files. To make a site public, expose only that static listener through an HTTPS reverse proxy or an outbound tunnel. Do not proxy the administration API or Garage's admin/RPC endpoints to the Internet.
 
-```sh
-cd cloudflare/worker
-npx wrangler d1 migrations apply cheesex-control-plane --remote
-npx wrangler secret put HOSTING_TOKEN
-npx wrangler deploy
-```
+The public URL for this first implementation is https://sites.example.com/sites/my-site/. The Control Plane does not yet select a storage cluster for a project or route traffic automatically between provider clusters.
 
-The Worker still requires the existing `ENROLLMENT_TOKEN` and `SCHEDULER_TOKEN` secrets for their respective APIs. `HOSTING_TOKEN` protects the control-plane Hosting metadata and Docker-job endpoints; it is not the local provider storage token. Static site upload and publish operations go directly to the provider node's local storage API, not to the Worker. The operator currently chooses the provider endpoint manually; automatic provider selection is not implemented.
+### Docker application hosting
 
-The old Worker `/sites/<slug>/` asset-serving route now returns HTTP 410 to make the storage migration explicit. Existing R2-hosted content is not migrated automatically.
-
-### Docker application deployments
-
-The Control Plane can validate a Docker image request and enqueue a provider job through `POST /v1/hosting/sites/<site-id>/deployments` with `{"kind":"docker","image":"nginx:stable","cpu_cores":1,"memory_mb":512,"container_port":80}`. However, the current `cheesex-node connect` agent still only enrolls and sends heartbeats; it does not yet claim or execute Hosting jobs. A queued Docker deployment is therefore not a running application.
-
+The Control Plane can validate a Docker image request and enqueue a provider job through POST /v1/hosting/sites/<site-id>/deployments with {"kind":"docker","image":"nginx:stable","cpu_cores":1,"memory_mb":512,"container_port":80}. The current cheesex-node connect agent still only enrolls and sends heartbeats; it does not yet claim or execute Hosting jobs. A queued Docker deployment is not a running application.
