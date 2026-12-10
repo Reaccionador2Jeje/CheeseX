@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { resolveNativeTarget } from "../lib/native-target.js";
+import { chmod, copyFile, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 const cli = fileURLToPath(new URL("../bin/cheesex.js", import.meta.url));
 const mockFetch = fileURLToPath(new URL("../test-support/cli-mock-fetch.js", import.meta.url));
@@ -113,4 +117,46 @@ test("provisions per-provider S3 credentials from environment variables", () => 
   assert.equal(response.path, "/v1/storage/pools/pool-id/members/provider-id/credentials");
   assert.equal(response.s3_secret_matches_env, true);
   assert.equal(result.stdout.includes(secret), false);
+});
+
+test("maps native targets consistently on Linux, desktop OSes and Termux", () => {
+  assert.deepEqual(resolveNativeTarget("linux", "x64", {}), { platform: "linux", arch: "amd64" });
+  assert.deepEqual(resolveNativeTarget("linux", "arm64", {}), { platform: "linux", arch: "arm64" });
+  assert.deepEqual(resolveNativeTarget("linux", "arm64", { TERMUX_VERSION: "0.118" }), { platform: "android", arch: "arm64" });
+  assert.deepEqual(resolveNativeTarget("linux", "arm64", { PREFIX: "/data/data/com.termux/files/usr" }), { platform: "android", arch: "arm64" });
+  assert.deepEqual(resolveNativeTarget("android", "arm64", {}), { platform: "android", arch: "arm64" });
+  assert.deepEqual(resolveNativeTarget("darwin", "arm64", {}), { platform: "darwin", arch: "arm64" });
+  assert.deepEqual(resolveNativeTarget("win32", "x64", {}), { platform: "windows", arch: "amd64" });
+  assert.equal(resolveNativeTarget("android", "x64", {}), null);
+  assert.equal(resolveNativeTarget("freebsd", "x64", {}), null);
+});
+
+test("cheesex-node wrapper launches the binary for the detected platform", { skip: process.platform !== "linux" }, async () => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), "cheesex-node-wrapper-"));
+  try {
+    const binDir = path.join(temp, "bin");
+    const libDir = path.join(temp, "lib");
+    const vendorDir = path.join(temp, "vendor");
+    await Promise.all([
+      mkdir(binDir, { recursive: true }),
+      mkdir(libDir, { recursive: true }),
+      mkdir(vendorDir, { recursive: true })
+    ]);
+    await copyFile(new URL("../bin/cheesex-node.js", import.meta.url), path.join(binDir, "cheesex-node.js"));
+    await copyFile(new URL("../lib/native-target.js", import.meta.url), path.join(libDir, "native-target.js"));
+
+    const target = resolveNativeTarget(process.platform, process.arch, process.env);
+    const binary = path.join(vendorDir, `cheesex-node-${target.platform}-${target.arch}`);
+    await writeFile(binary, "#!/bin/sh\nprintf 'CHEESEX_NODE_OK:%s\\n' \"$1\"\n", { mode: 0o755 });
+    await chmod(binary, 0o755);
+
+    const result = spawnSync(process.execPath, [path.join(binDir, "cheesex-node.js"), "version"], {
+      encoding: "utf8",
+      env: { ...process.env, TERMUX_VERSION: "" }
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /CHEESEX_NODE_OK:version/);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
 });
