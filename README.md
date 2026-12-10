@@ -307,6 +307,47 @@ npx wrangler secret put STORAGE_ENCRYPTION_KEY
 
 Save a secure offline backup of \`STORAGE_ENCRYPTION_KEY\`. Losing it means the Worker cannot decrypt the existing pool RPC secret or provider S3 credentials. Do not put either secret in the dashboard, browser code, repository or provider command-line arguments.
 
+### Manage Storage Pools from the CheeseX CLI
+
+The NPM CLI includes operator commands for pool creation, one-time invitations, layout review/confirmation and per-provider S3 credential provisioning. The Worker secret remains named `STORAGE_TOKEN`; the local CLI reads it from `CHEESEX_STORAGE_TOKEN`. Never pass secrets as command-line arguments.
+
+~~~sh
+export CHEESEX_API_URL="https://cheesex-control-plane.cristopheriguaran-7.workers.dev"
+export CHEESEX_STORAGE_TOKEN="YOUR_STORAGE_OPERATOR_TOKEN"
+export CHEESEX_STORAGE_RPC_SECRET="$(openssl rand -hex 32)"
+
+cheesex storage pools create \
+  --name shared-storage \
+  --replication 3 \
+  --s3-endpoint https://s3.example.net \
+  --bucket cheesex-shared \
+  --region garage
+
+cheesex storage pools list
+~~~
+
+Keep the generated RPC secret available only on the trusted operator machine while issuing invitations. For every provider, create a one-time invitation:
+
+~~~sh
+cheesex storage invites create \
+  --pool POOL_ID \
+  --provider PROVIDER_UUID \
+  --zone zone-a \
+  --rpc-address 100.64.0.10:3901 \
+  --capacity 500000000000 \
+  --expires 60
+~~~
+
+Deliver the returned invitation code privately to the matching provider. Once all expected nodes have registered and sent fresh heartbeats, review the plan and confirm only after manually applying the listed Garage commands:
+
+~~~sh
+cheesex storage layout show --pool POOL_ID
+# Run and inspect the Garage layout commands from the plan.
+cheesex storage layout applied --pool POOL_ID --version 1
+~~~
+
+Use the exact next version returned by the layout plan. The confirmation command records an already-applied Garage layout; it does not execute Garage commands.
+
 A Garage Storage Pool is a **trust domain**. All members share its Garage RPC secret and S3 bucket. Each provider receives a distinct S3 key so it can be rotated or revoked independently, but each key has read/write access to the shared bucket. Consequently, every member can read and write all objects in that pool. Invite only provider operators who are trusted with the complete pool contents. Use separate pools for separate trust groups; do not mix unknown or untrusted machines in one pool.
 
 ### Create the pool
@@ -429,20 +470,16 @@ docker exec cheesex-garage /garage bucket allow --read --write cheesex-shared --
 docker exec cheesex-garage /garage key info cheesex-node-a
 ~~~
 
-Copy that key's access ID and secret privately. Store it for the matching active member through the operator API:
+Copy that key's access ID and secret privately. Store it for the matching active member from the operator machine. The values are read from environment variables and are never printed by the CLI:
 
 ~~~sh
-curl --fail-with-body -sS -X POST \
-  "$CHEESEX_API_URL/v1/storage/pools/POOL_ID/members/PROVIDER_UUID/credentials" \
-  -H "Authorization: Bearer $STORAGE_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d "$(jq -n \
-    --arg key "GARAGE_ACCESS_KEY_ID" \
-    --arg secret "GARAGE_SECRET_KEY" \
-    '{s3_access_key:$key,s3_secret_key:$secret}')"
+export CHEESEX_STORAGE_S3_ACCESS_KEY="GARAGE_ACCESS_KEY_ID"
+export CHEESEX_STORAGE_S3_SECRET_KEY="GARAGE_SECRET_KEY"
+cheesex storage credentials set --pool POOL_ID --provider PROVIDER_UUID
+unset CHEESEX_STORAGE_S3_ACCESS_KEY CHEESEX_STORAGE_S3_SECRET_KEY
 ~~~
 
-The Worker encrypts the credentials using \`STORAGE_ENCRYPTION_KEY\`. The access ID and secret are not included in the API response. Repeat with a different Garage key for every active member. Do not share a provider's key with another provider.
+The Worker encrypts the credentials using `STORAGE_ENCRYPTION_KEY`. The access ID and secret are not included in the API response. Repeat with a different Garage key for every active member. Do not share a provider's key with another provider. The lower-level HTTP endpoint remains available for automation that does not use the CLI.
 
 Each provider then retrieves only its own credentials through its provider token:
 
