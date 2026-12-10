@@ -139,6 +139,39 @@ git push origin cli-v0.1.6
 
 The `Publish CheeseX Node and NPM CLI` workflow checks that the tag matches `package.json`, builds all supported native targets, publishes GitHub Release `v0.1.6` with SHA-256 files, and only then publishes `cheesex-cli@0.1.6` to NPM using Trusted Publishing. **Do not publish the NPM package separately**; that would recreate a package whose native download does not exist. The `cheesex-node` launcher also attempts a checksum-verified repair if its local executable is missing.
 
+### Standalone installers (Windows and macOS)
+
+If you do not want to install Node.js or NPM, download the native provider installer from the [GitHub Releases](https://github.com/Reaccionador2Jeje/CheeseX/releases) page:
+
+| Platform | Installer |
+|---|---|
+| Windows x64 | `CheeseX-Node-<version>-windows-amd64.msi` |
+| Windows ARM64 | `CheeseX-Node-<version>-windows-arm64.msi` |
+| macOS Intel | `CheeseX-Node-<version>-macos-intel.pkg` |
+| macOS Apple Silicon | `CheeseX-Node-<version>-macos-apple-silicon.pkg` |
+
+Replace `<version>` with the release version shown on GitHub Releases. Each installer has a matching `.sha256` checksum file.
+
+**Windows:** run the MSI matching your processor architecture. It installs `cheesex-node.exe` in `C:\\Program Files\\CheeseX\\` and adds that directory to the system PATH. Open a new PowerShell window after installation:
+
+```powershell
+cheesex-node version
+cheesex-node doctor
+$env:CHEESEX_ENROLLMENT_TOKEN = "YOUR_BOOTSTRAP_SECRET"
+cheesex-node connect --name "my-windows-provider"
+```
+
+**macOS:** choose Intel or Apple Silicon to match your Mac, open the PKG installer, and follow the installer steps. It installs `cheesex-node` in `/usr/local/bin`:
+
+```sh
+cheesex-node version
+cheesex-node doctor
+export CHEESEX_ENROLLMENT_TOKEN="YOUR_BOOTSTRAP_SECRET"
+cheesex-node connect --name "my-macos-provider"
+```
+
+These standalone installers install the native **provider node** only. The JavaScript `cheesex` management CLI remains distributed through NPM and requires Node.js. The first MSI/PKG builds are not code-signed or notarized; Windows SmartScreen or macOS Gatekeeper may show an origin warning. Verify the SHA-256 checksum against the matching release file before installing. Do not install binaries from unofficial sources.
+
 ### Android provider (Termux)
 
 On an ARM64 Android device with Termux installed:
