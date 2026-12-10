@@ -205,6 +205,7 @@ func NewWithRegistryAndStorage(store *registry.Store, enrollmentToken, storageTo
 		}
 		writeJSON(w, http.StatusOK, plan)
 	})
+	mountCXVI(mux)
 	return mux
 }
 
