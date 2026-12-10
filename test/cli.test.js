@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const cli = fileURLToPath(new URL("../bin/cheesex.js", import.meta.url));
-const mockFetch = fileURLToPath(new URL("./fixtures/cli-mock-fetch.js", import.meta.url));
+const mockFetch = fileURLToPath(new URL("../test-support/cli-mock-fetch.js", import.meta.url));
 const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
 function runCLI(args, env = {}, withMock = false) {
@@ -66,7 +66,7 @@ test("creates a pool using the RPC secret from the environment", () => {
   assert.equal(response.method, "POST");
   assert.equal(response.operator_authorized, true);
   assert.equal(response.rpc_secret_matches_env, true);
-  assert.doesNotMatch(result.stdout, rpcSecret);
+  assert.equal(result.stdout.includes(rpcSecret), false);
 });
 
 test("creates invitations and confirms layout versions", () => {
@@ -112,5 +112,5 @@ test("provisions per-provider S3 credentials from environment variables", () => 
   const response = JSON.parse(result.stdout);
   assert.equal(response.path, "/v1/storage/pools/pool-id/members/provider-id/credentials");
   assert.equal(response.s3_secret_matches_env, true);
-  assert.doesNotMatch(result.stdout, secret);
+  assert.equal(result.stdout.includes(secret), false);
 });
