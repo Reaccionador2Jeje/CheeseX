@@ -51,6 +51,34 @@ type Allocation struct {
 }
 
 // Tower is a logical capacity boundary. Member nodes do not share physical RAM or CPU.
+type LinuxStatus string
+
+const (
+ LinuxNotSelected LinuxStatus = "not_selected"
+ LinuxSelected LinuxStatus = "selected"
+ LinuxQueued LinuxStatus = "queued"
+ LinuxRunning LinuxStatus = "running"
+ LinuxFailed LinuxStatus = "failed"
+)
+
+type LinuxDistro struct {
+ ID string `json:"id"`
+ Name string `json:"name"`
+ Version string `json:"version"`
+ Image string `json:"image"`
+}
+
+var linuxDistros = []LinuxDistro{
+ {ID:"ubuntu",Name:"Ubuntu",Version:"24.04",Image:"docker.io/library/ubuntu:24.04"},
+ {ID:"debian",Name:"Debian",Version:"bookworm",Image:"docker.io/library/debian:bookworm-slim"},
+ {ID:"alpine",Name:"Alpine Linux",Version:"3.22",Image:"docker.io/library/alpine:3.22"},
+ {ID:"fedora",Name:"Fedora",Version:"43",Image:"registry.fedoraproject.org/fedora:43"},
+ {ID:"arch",Name:"Arch Linux",Version:"rolling",Image:"docker.io/library/archlinux:latest"},
+}
+
+func LinuxCatalog() []LinuxDistro { result:=make([]LinuxDistro,len(linuxDistros)); copy(result,linuxDistros); return result }
+func ResolveLinuxDistro(id string) (LinuxDistro,error) { for _,d:=range linuxDistros { if d.ID==strings.ToLower(strings.TrimSpace(id)) { return d,nil } }; return LinuxDistro{},fmt.Errorf("%w: unsupported Linux distribution %q",ErrInvalidTower,id) }
+
 type Tower struct {
  ID string `json:"id"`
  Name string `json:"name"`
@@ -69,6 +97,7 @@ func (t Tower) Validate() error {
  if t.Capacity.CPUMilli<=0 || t.Capacity.MemoryMiB<=0 { return fmt.Errorf("%w: tower capacity must include positive CPU and memory",ErrInvalidTower) }
  if t.Mode==ModeDedicated && strings.TrimSpace(t.OwnerServiceID)=="" { return fmt.Errorf("%w: dedicated towers require an owner service",ErrInvalidTower) }
  if t.Mode==ModeShared && t.OwnerServiceID!="" { return fmt.Errorf("%w: shared towers cannot have an exclusive owner",ErrInvalidTower) }
+ if t.LinuxDistro == "" { if t.LinuxImage != "" || t.LinuxVersion != "" || (t.LinuxStatus != "" && t.LinuxStatus != LinuxNotSelected) { return fmt.Errorf("%w: Linux image and version require a selected distribution",ErrInvalidTower) } } else { distro,err:=ResolveLinuxDistro(t.LinuxDistro); if err!=nil{return err}; if t.LinuxImage!=distro.Image || t.LinuxVersion!=distro.Version{return fmt.Errorf("%w: Linux image/version do not match selected distribution",ErrInvalidTower)}; switch t.LinuxStatus {case LinuxSelected,LinuxQueued,LinuxRunning,LinuxFailed: default:return fmt.Errorf("%w: invalid Linux status",ErrInvalidTower)} }
 
  seenNodes:=make(map[string]struct{},len(t.Members))
  for _,m:=range t.Members { id:=strings.TrimSpace(m.NodeID); if id=="" { return fmt.Errorf("%w: member node_id is required",ErrInvalidTower) }; if _,ok:=seenNodes[id];ok{return ErrDuplicateMember};seenNodes[id]=struct{}{} }
