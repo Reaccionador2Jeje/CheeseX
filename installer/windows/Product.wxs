@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="CheeseX Node"
+    Manufacturer="AtDev"
+    Version="$(var.ProductVersion)"
+    UpgradeCode="D6E25F84-AD7C-4D19-98EA-4C2C5E6A2F31"
+    Scope="perMachine"
+    InstallerVersion="500"
+    Compressed="yes">
+
+    <SummaryInformation Description="CheeseX native provider node" Manufacturer="AtDev" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of CheeseX Node is already installed." />
+
+    <Feature Id="Main" Title="CheeseX Node" Level="1">
+      <ComponentRef Id="NodeExecutable" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="CheeseX">
+        <Component Id="NodeExecutable" Guid="*">
+          <File
+            Id="CheeseXNodeExecutable"
+            Source="$(var.BinaryPath)"
+            Name="cheesex-node.exe"
+            KeyPath="yes" />
+          <Environment
+            Id="CheeseXPath"
+            Name="PATH"
+            Value="[INSTALLFOLDER]"
+            Part="last"
+            Action="set"
+            System="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+  </Fragment>
+</Wix>
