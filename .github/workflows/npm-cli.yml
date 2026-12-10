@@ -6,14 +6,21 @@ on:
     paths:
       - "package.json"
       - "bin/**"
+      - "scripts/**"
+      - "lib/**"
       - "test/**"
+      - "test-support/**"
       - ".github/workflows/npm-cli.yml"
   pull_request:
     paths:
       - "package.json"
       - "bin/**"
+      - "scripts/**"
+      - "lib/**"
       - "test/**"
+      - "test-support/**"
       - ".github/workflows/npm-cli.yml"
+      - ".github/workflows/npm-publish.yml"
   workflow_dispatch:
 
 permissions:

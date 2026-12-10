@@ -1,3 +1,5 @@
+import { storageAPI, providerStorageAPI } from "./storage.js";
+
 const corsHeaders = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET,POST,PUT,OPTIONS",
@@ -8,9 +10,9 @@ const corsHeaders = {
 const services = [
   { id: "containers", name: "CheeseX Containers", description: "Docker-based container workloads across enrolled provider nodes.", resources: ["cpu", "memory", "network"], stage: "foundation" },
   { id: "compute", name: "CheeseX Compute", description: "CPU and memory capacity allocation for server workloads.", resources: ["cpu", "memory"], stage: "foundation" },
-  { id: "storage", name: "CheeseX Storage", description: "Distributed persistent storage with replication policies.", resources: ["disk", "network"], stage: "planned" },
+  { id: "storage", name: "CheeseX Storage", description: "Opt-in Garage storage pools with trusted providers, zone-aware replication and operator-reviewed layouts.", resources: ["disk", "network"], stage: "foundation" },
   { id: "databases", name: "CheeseX Database", description: "Managed database services placed near compute workloads.", resources: ["cpu", "memory", "disk"], stage: "planned" },
-  { id: "hosting", name: "CheeseX Hosting", description: "Static websites and Docker-powered web applications on the distributed provider network.", resources: ["cpu", "memory", "disk", "network"], stage: "foundation" },
+  { id: "hosting", name: "CheeseX Hosting", description: "Static sites served from provider-owned disks; Docker application deployments are queued for execution.", resources: ["cpu", "memory", "disk", "network"], stage: "foundation" },
   { id: "networks", name: "CheeseX Networks", description: "Private service networks and secure service-to-service connectivity.", resources: ["network"], stage: "planned" },
   { id: "clusters", name: "CheeseX Clusters", description: "Multi-node distributed applications and resilient services.", resources: ["cpu", "memory", "network"], stage: "planned" }
 ];
@@ -110,26 +112,11 @@ async function hostingAPI(request, env, url) {
     return json({ site: { id, slug, name, status: "created", created_at: now } }, 201);
   }
 
-  const uploadMatch = path.match(/^\/v1\/hosting\/sites\/([0-9a-f-]+)\/files\/(.+)$/i);
-  if (request.method === "PUT" && uploadMatch) {
-    if (!(await hostingAuthorized(request, env))) return json({ error: "hosting authorization required" }, 401);
-    if (!env.HOSTING_ASSETS) return json({ error: "static hosting storage is not configured; bind the HOSTING_ASSETS R2 bucket" }, 503);
-    const site = await env.DB.prepare("SELECT id, slug FROM hosting_sites WHERE id = ?").bind(uploadMatch[1]).first();
-    if (!site) return json({ error: "site not found" }, 404);
-    let filePath;
-    try { filePath = decodeURIComponent(uploadMatch[2]); } catch { return json({ error: "invalid file path" }, 400); }
-    if (!filePath || filePath.startsWith("/") || filePath.split("/").some((part) => !part || part === "." || part === "..") || filePath.length > 240) {
-      return json({ error: "invalid relative file path" }, 422);
-    }
-    const length = Number(request.headers.get("content-length") || "0");
-    if (length > 1048576) return json({ error: "each static file is limited to 1 MiB" }, 413);
-    const bytes = await request.arrayBuffer();
-    if (bytes.byteLength > 1048576) return json({ error: "each static file is limited to 1 MiB" }, 413);
-    const version = url.searchParams.get("version");
-    if (!version || !/^[a-zA-Z0-9-]{1,64}$/.test(version)) return json({ error: "a valid version query parameter is required" }, 422);
-    const key = site.id + "/" + version + "/" + filePath;
-    await env.HOSTING_ASSETS.put(key, bytes, { httpMetadata: { contentType: request.headers.get("content-type") || "application/octet-stream" } });
-    return json({ uploaded: true, site_id: site.id, version, path: filePath, bytes: bytes.byteLength }, 201);
+  if (request.method === "PUT" && path.startsWith("/v1/hosting/sites/")) {
+    return json({
+      error: "Static assets are stored directly on CheeseX provider nodes. Upload to the node's /v1/storage/sites/<slug>/versions/<version>/<file> endpoint.",
+      code: "NODE_STORAGE_REQUIRED"
+    }, 410);
   }
 
   const deployMatch = path.match(/^\/v1\/hosting\/sites\/([0-9a-f-]+)\/deployments$/i);
@@ -143,16 +130,11 @@ async function hostingAPI(request, env, url) {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     if (kind === "static") {
-      if (!env.HOSTING_ASSETS) return json({ error: "static hosting storage is not configured" }, 503);
-      const version = typeof input.version === "string" ? input.version : "";
-      if (!/^[a-zA-Z0-9-]{1,64}$/.test(version)) return json({ error: "static deployment requires a valid uploaded version" }, 422);
-      const index = await env.HOSTING_ASSETS.head(site.id + "/" + version + "/index.html");
-      if (!index) return json({ error: "index.html must be uploaded before publishing a static site" }, 422);
-      await env.DB.prepare("INSERT INTO hosting_deployments (id, site_id, kind, status, version, created_at, updated_at) VALUES (?, ?, 'static', 'active', ?, ?, ?)")
-        .bind(id, site.id, version, now, now).run();
-      await env.DB.prepare("UPDATE hosting_sites SET active_version = ?, active_deployment_id = ?, status = 'active', updated_at = ? WHERE id = ?")
-        .bind(version, id, now, site.id).run();
-      return json({ deployment: { id, site_id: site.id, kind, status: "active", version, url: new URL("/sites/" + site.slug + "/", url.origin).toString(), created_at: now } }, 201);
+      return json({
+        error: "Static deployments are stored and served by CheeseX Node Storage. Upload files to the provider node, then publish with POST /v1/storage/sites/<slug>/versions/<version>/publish.",
+        code: "NODE_STORAGE_REQUIRED",
+        site: { id: site.id, slug: site.slug }
+      }, 409);
     }
     if (kind === "docker") {
       const image = typeof input.image === "string" ? input.image.trim() : "";
@@ -221,27 +203,23 @@ async function hostingAPI(request, env, url) {
 }
 
 async function serveStaticSite(request, env, url) {
-  if (!env.HOSTING_ASSETS) return new Response("Static hosting is not configured", { status: 503 });
-  const match = url.pathname.match(/^\/sites\/([a-z0-9-]+)(?:\/(.*))?$/);
-  if (!match) return null;
-  const site = await env.DB.prepare("SELECT id, active_version FROM hosting_sites WHERE slug = ? AND status = 'active'").bind(match[1]).first();
-  if (!site || !site.active_version) return new Response("Site not found", { status: 404 });
-  let filePath = match[2] || "index.html";
-  try { filePath = decodeURIComponent(filePath); } catch { return new Response("Bad path", { status: 400 }); }
-  if (filePath.split("/").some((part) => part === "..")) return new Response("Bad path", { status: 400 });
-  let object = await env.HOSTING_ASSETS.get(site.id + "/" + site.active_version + "/" + filePath);
-  if (!object && !filePath.includes(".")) object = await env.HOSTING_ASSETS.get(site.id + "/" + site.active_version + "/" + filePath.replace(/\/$/, "") + "/index.html");
-  if (!object) return new Response("Not found", { status: 404 });
-  const headers = new Headers();
-  object.writeHttpMetadata(headers);
-  headers.set("etag", object.httpEtag);
-  headers.set("x-content-type-options", "nosniff");
-  headers.set("cache-control", "public, max-age=60");
-  return new Response(request.method === "HEAD" ? null : object.body, { headers });
+  if (!url.pathname.startsWith("/sites/")) return null;
+  return new Response(
+    "This site is not served by the Control Plane. Static content is served directly from the provider's CheeseX Node Storage endpoint.",
+    { status: 410, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } }
+  );
 }
 
 async function api(request, env, url) {
   const path = url.pathname;
+  if (path.startsWith("/v1/storage/")) {
+    const result = await storageAPI(request, env, url);
+    if (result) return result;
+  }
+  if (/^\/v1\/providers\/[^/]+\/storage\//.test(path)) {
+    const result = await providerStorageAPI(request, env, url);
+    if (result) return result;
+  }
   if (path.startsWith("/v1/hosting/") || /\/jobs\//.test(path)) {
     const result = await hostingAPI(request, env, url);
     if (result) return result;

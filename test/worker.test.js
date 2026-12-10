@@ -36,3 +36,16 @@ test("OPTIONS supports browser API preflight", async () => {
   assert.equal(response.status, 204);
   assert.equal(response.headers.get("access-control-allow-origin"), "*");
 });
+
+test("static site requests are redirected to provider-owned node storage", async () => {
+  const response = await worker.fetch(new Request("https://cheesex.test/sites/demo/"), {});
+  assert.equal(response.status, 410);
+  assert.match(await response.text(), /provider's CheeseX Node Storage/);
+});
+
+test("static uploads are no longer accepted by the control plane", async () => {
+  const response = await worker.fetch(new Request("https://cheesex.test/v1/hosting/sites/demo/files/index.html", { method: "PUT" }), {});
+  assert.equal(response.status, 410);
+  const body = await response.json();
+  assert.equal(body.code, "NODE_STORAGE_REQUIRED");
+});

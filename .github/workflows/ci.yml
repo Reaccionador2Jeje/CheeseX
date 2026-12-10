@@ -22,7 +22,12 @@ jobs:
         with:
           node-version: "22"
       - name: Validate Cloudflare Worker JavaScript syntax
-        run: node --check cloudflare/worker/src/index.js
+        run: |
+          node --check cloudflare/worker/src/index.js
+          node --check cloudflare/worker/src/storage.js
+      - name: Run JavaScript and Worker tests
+        if: runner.os == 'Linux'
+        run: npm test
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23.x"
@@ -33,3 +38,82 @@ jobs:
       - name: Cross-compile Android ARM64 provider
         if: runner.os == 'Linux'
         run: CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -o /tmp/cheesex-node-android-arm64 ./cmd/cheesex-node
+
+  garage-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+          cache: true
+      - name: Resolve Go dependencies
+        run: go mod tidy
+      - name: Start a real Garage 2.6.0 S3 service
+        shell: bash
+        run: |
+          set -euo pipefail
+          garage_rpc_secret="$(openssl rand -hex 32)"
+          garage_admin_token="$(openssl rand -hex 32)"
+          garage_metrics_token="$(openssl rand -hex 32)"
+          access_key="GK$(openssl rand -hex 16)"
+          secret_key="$(openssl rand -hex 32)"
+          storage_token="$(openssl rand -hex 32)"
+
+          # These are short-lived integration credentials. Mask them before
+          # they are exported to later GitHub Actions steps.
+          echo "::add-mask::$garage_rpc_secret"
+          echo "::add-mask::$garage_admin_token"
+          echo "::add-mask::$garage_metrics_token"
+          echo "::add-mask::$access_key"
+          echo "::add-mask::$secret_key"
+          echo "::add-mask::$storage_token"
+
+          cat > deploy/garage/.env <<EOF
+          GARAGE_RPC_SECRET=$garage_rpc_secret
+          GARAGE_ADMIN_TOKEN=$garage_admin_token
+          GARAGE_METRICS_TOKEN=$garage_metrics_token
+          CHEESEX_GARAGE_ENDPOINT=http://127.0.0.1:3900
+          CHEESEX_GARAGE_ACCESS_KEY=$access_key
+          CHEESEX_GARAGE_SECRET_KEY=$secret_key
+          CHEESEX_GARAGE_BUCKET=cheesex-ci
+          CHEESEX_GARAGE_REGION=garage
+          CHEESEX_STORAGE_TOKEN=$storage_token
+          CHEESEX_STORAGE_MAX_FILE_BYTES=10485760
+          EOF
+
+          {
+            echo "CHEESEX_GARAGE_ENDPOINT=http://127.0.0.1:3900"
+            echo "CHEESEX_GARAGE_ACCESS_KEY=$access_key"
+            echo "CHEESEX_GARAGE_SECRET_KEY=$secret_key"
+            echo "CHEESEX_GARAGE_BUCKET=cheesex-ci"
+            echo "CHEESEX_GARAGE_REGION=garage"
+            echo "CHEESEX_STORAGE_TOKEN=$storage_token"
+            echo "CHEESEX_STORAGE_MAX_FILE_BYTES=10485760"
+            echo "CHEESEX_GARAGE_INTEGRATION=1"
+          } >> "$GITHUB_ENV"
+
+          docker compose -f deploy/garage/compose.yaml up -d
+
+          ready=false
+          for attempt in $(seq 1 45); do
+            if docker compose -f deploy/garage/compose.yaml exec -T garage /garage status > /tmp/garage-status.log 2>&1; then
+              if grep -q "HEALTHY NODES" /tmp/garage-status.log; then
+                cat /tmp/garage-status.log
+                ready=true
+                break
+              fi
+            fi
+            sleep 2
+          done
+
+          if [ "$ready" != true ]; then
+            cat /tmp/garage-status.log || true
+            docker compose -f deploy/garage/compose.yaml logs --no-color garage
+            exit 1
+          fi
+      - name: Exercise CheeseX uploads, publishing and public reads against Garage
+        run: go test -v ./internal/httpapi -run '^TestGarageHostingAgainstLiveService$' -count=1
+      - name: Stop Garage and remove test data
+        if: always()
+        run: docker compose -f deploy/garage/compose.yaml down --volumes --remove-orphans

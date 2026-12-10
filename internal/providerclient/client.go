@@ -33,6 +33,7 @@ type credentials struct {
 	Token      string `json:"provider_token"`
 	Name       string `json:"name"`
 	ControlPlane string `json:"control_plane"`
+	Storage *StorageMembership `json:"storage,omitempty"`
 }
 
 type capacityPayload struct {
@@ -87,6 +88,11 @@ func Run(ctx context.Context, opts Options, logf func(string, ...any)) error {
 		endpoint := fmt.Sprintf("%s/v1/providers/%s/heartbeat", base, url.PathEscape(creds.ProviderID))
 		if e = requestJSON(ctx, client, http.MethodPost, endpoint, creds.Token, payload, &result); e != nil { return e }
 		logf("Heartbeat OK · CPU %d/%d · memory %d/%d MB", payload.CPUAvailable, payload.CPUTotal, payload.MemoryAvailableMB, payload.MemoryTotalMB)
+		if creds.Storage != nil && creds.Storage.Registered {
+			if storageErr := storageHeartbeat(ctx, client, creds); storageErr != nil {
+				logf("Storage heartbeat failed: %v", storageErr)
+			}
+		}
 		return nil
 	}
 	if err := send(); err != nil { return fmt.Errorf("initial provider heartbeat: %w", err) }

@@ -1,6 +1,6 @@
 {
   "name": "cheesex-cli",
-  "version": "0.1.4",
+  "version": "0.1.6",
   "description": "Official CLI and native provider node installer for the CheeseX distributed cloud infrastructure",
   "type": "module",
   "bin": {
@@ -10,6 +10,7 @@
   "files": [
     "bin/",
     "scripts/",
+    "lib/",
     "README.md",
     "LICENSE"
   ],
