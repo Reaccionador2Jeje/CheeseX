@@ -64,15 +64,13 @@ class FakeD1 {
         invite.provider_id === p[0] && invite.consumed_at === null && invite.expires_at > now);
       return row ? { id: row.id } : null;
     }
-    if (sql.startsWith("SELECT id, pool_id, zone, rpc_address, capacity_bytes")) {
+    if (sql.startsWith("SELECT id, pool_id, zone, rpc_address, capacity_bytes FROM storage_invites")) {
       const invite = [...this.invites.values()].find((row) =>
         row.provider_id === p[0] && row.token_hash === p[1] &&
         row.consumed_at === null && row.expires_at > p[2]);
       if (!invite) return null;
-      const { id, pool_id, zone, rpc_address, capacity_bytes,
-        s3_credentials_ciphertext, s3_credentials_iv } = invite;
-      return { id, pool_id, zone, rpc_address, capacity_bytes,
-        s3_credentials_ciphertext, s3_credentials_iv };
+      const { id, pool_id, zone, rpc_address, capacity_bytes } = invite;
+      return { id, pool_id, zone, rpc_address, capacity_bytes };
     }
     if (sql.startsWith("SELECT id, name, replication_factor, s3_endpoint, s3_bucket")) {
       const row = this.pools.get(p[0]);
@@ -81,6 +79,21 @@ class FakeD1 {
     if (sql.startsWith("SELECT id, garage_node_id, status FROM storage_members")) {
       const row = [...this.members.values()].find((member) => member.provider_id === p[0]);
       return row ? { id: row.id, garage_node_id: row.garage_node_id, status: row.status } : null;
+    }
+    if (sql.startsWith("SELECT id, status FROM storage_members WHERE pool_id = ?")) {
+      const row = [...this.members.values()].find((member) => member.pool_id === p[0] && member.provider_id === p[1]);
+      return row ? { id: row.id, status: row.status } : null;
+    }
+    if (sql.startsWith("SELECT id, pool_id, status, s3_credentials_ciphertext")) {
+      const row = [...this.members.values()].find((member) => member.provider_id === p[0]);
+      if (!row) return null;
+      return { id: row.id, pool_id: row.pool_id, status: row.status,
+        s3_credentials_ciphertext: row.s3_credentials_ciphertext,
+        s3_credentials_iv: row.s3_credentials_iv };
+    }
+    if (sql.startsWith("SELECT s3_endpoint, s3_bucket, s3_region FROM storage_pools")) {
+      const row = this.pools.get(p[0]);
+      return row ? { s3_endpoint: row.s3_endpoint, s3_bucket: row.s3_bucket, s3_region: row.s3_region } : null;
     }
     return null;
   }
@@ -116,10 +129,9 @@ class FakeD1 {
     }
     if (sql.startsWith("INSERT INTO storage_invites")) {
       const [id, pool_id, provider_id, token_hash, zone, rpc_address, capacity_bytes,
-        s3_credentials_ciphertext, s3_credentials_iv, expires_at, created_at] = p;
+        expires_at, created_at] = p;
       this.invites.set(id, { id, pool_id, provider_id, token_hash, zone, rpc_address,
-        capacity_bytes, s3_credentials_ciphertext, s3_credentials_iv, expires_at,
-        consumed_at: null, created_at });
+        capacity_bytes, expires_at, consumed_at: null, created_at });
       return { meta: { changes: 1 } };
     }
     if (sql.startsWith("UPDATE storage_invites SET consumed_at")) {
@@ -134,6 +146,15 @@ class FakeD1 {
         last_seen_at, created_at, updated_at] = p;
       this.members.set(id, { id, pool_id, provider_id, garage_node_id: null,
         rpc_address, zone, capacity_bytes, status: "provisioning", last_seen_at, created_at, updated_at });
+      return { meta: { changes: 1 } };
+    }
+    if (sql.startsWith("UPDATE storage_members SET s3_credentials_ciphertext")) {
+      const [ciphertext, iv, updated_at, id] = p;
+      const row = this.members.get(id);
+      if (!row || row.status !== "active") return { meta: { changes: 0 } };
+      row.s3_credentials_ciphertext = ciphertext;
+      row.s3_credentials_iv = iv;
+      row.updated_at = updated_at;
       return { meta: { changes: 1 } };
     }
     if (sql.startsWith("UPDATE storage_members SET garage_node_id")) {
@@ -268,7 +289,7 @@ test("storage invitations are one-time and only accepted by their enrolled Linux
 
   const inviteRequest = makeRequest(`https://cheesex.test/v1/storage/pools/${poolId}/invites`, "POST", {
     provider_id: providerId, zone: "zone-a", rpc_address: "100.64.0.10:3901",
-    capacity_bytes: 100000000000, s3_access_key: "GKproviderA", s3_secret_key: "s".repeat(40)
+    capacity_bytes: 100000000000
   }, env.STORAGE_TOKEN);
   const invitation = await readResponse(await storageAPI(inviteRequest, env, new URL(inviteRequest.url)));
   assert.equal(invitation.status, 201);
@@ -281,9 +302,9 @@ test("storage invitations are one-time and only accepted by their enrolled Linux
   ));
   assert.equal(accepted.status, 201);
   assert.equal(accepted.body.storage_cluster.rpc_secret, rpcSecret);
-  assert.equal(accepted.body.storage_cluster.s3_access_key, "GKproviderA");
-  assert.equal(accepted.body.storage_cluster.s3_secret_key, "s".repeat(40));
   assert.equal(accepted.body.storage_cluster.s3_bucket, "cheesex-shared");
+  assert.equal("s3_access_key" in accepted.body.storage_cluster, false);
+  assert.equal("s3_secret_key" in accepted.body.storage_cluster, false);
   assert.equal(accepted.body.member.status, "provisioning");
 
   const reused = await readResponse(await providerStorageAPI(
@@ -322,9 +343,7 @@ test("Garage layout needs three online zones and only records the operator's app
     const invited = await readResponse(await storageAPI(makeRequest(inviteURL, "POST", {
       provider_id: providerId, zone: "zone-" + index,
       rpc_address: "100.64.0." + (10 + index) + ":3901",
-      capacity_bytes: 100000000000,
-      s3_access_key: "GKprovider" + index,
-      s3_secret_key: "s".repeat(40) + index
+      capacity_bytes: 100000000000
     }, env.STORAGE_TOKEN), env, new URL(inviteURL)));
     assert.equal(invited.status, 201);
 
@@ -356,4 +375,26 @@ test("Garage layout needs three online zones and only records the operator's app
   assert.equal(confirmed.status, 200);
   assert.equal(confirmed.body.layout_version, 1);
   assert.equal([...DB.members.values()].filter((member) => member.status === "active").length, 3);
+
+  for (let index = 0; index < 3; index++) {
+    const providerId = "22222222-2222-4222-8222-00000000000" + index;
+    const providerToken = "provider-token-" + index;
+    const credentialsURL = `https://cheesex.test/v1/storage/pools/${poolId}/members/${providerId}/credentials`;
+    const accessKey = "GKprovider" + index;
+    const secretKey = "s".repeat(40) + index;
+    const stored = await readResponse(await storageAPI(makeRequest(credentialsURL, "POST", {
+      s3_access_key: accessKey, s3_secret_key: secretKey
+    }, env.STORAGE_TOKEN), env, new URL(credentialsURL)));
+    assert.equal(stored.status, 200);
+    assert.equal(stored.body.credentials_provisioned, true);
+
+    const syncURL = `https://cheesex.test/v1/providers/${providerId}/storage/credentials/sync`;
+    const synced = await readResponse(await providerStorageAPI(
+      makeRequest(syncURL, "POST", {}, providerToken), env, new URL(syncURL)
+    ));
+    assert.equal(synced.status, 200);
+    assert.equal(synced.body.storage.s3_access_key, accessKey);
+    assert.equal(synced.body.storage.s3_secret_key, secretKey);
+    assert.equal(synced.body.storage.s3_bucket, "cheesex-shared");
+  }
 });
