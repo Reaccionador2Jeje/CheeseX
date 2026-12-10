@@ -251,3 +251,66 @@ func TestRegisterStorageNodeAndHeartbeat(t *testing.T) {
 		t.Fatalf("storage heartbeats = %d, want 1", heartbeatCount)
 	}
 }
+
+func TestWriteGarageComposeEnvOnlyIncludesBootstrapSecretsWhenRequested(t *testing.T) {
+	dir := t.TempDir()
+	providerPath := filepath.Join(dir, "provider.json")
+	member := &StorageMembership{
+		PoolID: "pool-1", S3Endpoint: "https://s3.example.test",
+		S3Bucket: "cheesex-shared", S3Region: "garage",
+		S3AccessKey: "GKprovider", S3SecretKey: strings.Repeat("s", 40),
+		RPCSecret: strings.Repeat("b", 64), RPCPublicAddress: "node-a.mesh:3901",
+	}
+	if err := saveCredentials(providerPath, credentials{
+		ProviderID: "provider-1", Token: "provider-token",
+		ControlPlane: "https://control.example.test", Storage: member,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	normalPath := filepath.Join(dir, "member.env")
+	if err := WriteGarageComposeEnv(providerPath, normalPath, "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	normalBytes, err := os.ReadFile(normalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	normal := string(normalBytes)
+	if strings.Contains(normal, member.S3SecretKey) || strings.Contains(normal, "GARAGE_DEFAULT_SECRET_KEY") {
+		t.Fatal("regular pool member Compose env must not contain bootstrap credentials")
+	}
+
+	bootstrapPath := filepath.Join(dir, "bootstrap.env")
+	if err := WriteGarageComposeEnv(providerPath, bootstrapPath, "", "", true); err != nil {
+		t.Fatal(err)
+	}
+	bootstrapBytes, err := os.ReadFile(bootstrapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootstrap := string(bootstrapBytes)
+	for _, expected := range []string{
+		"CHEESEX_GARAGE_CONFIG=",
+		"CHEESEX_GARAGE_META_DIR=",
+		"CHEESEX_GARAGE_DATA_DIR=",
+		"GARAGE_DEFAULT_ACCESS_KEY=" + strconv.Quote(member.S3AccessKey),
+		"GARAGE_DEFAULT_SECRET_KEY=" + strconv.Quote(member.S3SecretKey),
+		"GARAGE_DEFAULT_BUCKET=" + strconv.Quote(member.S3Bucket),
+	} {
+		if !strings.Contains(bootstrap, expected) {
+			t.Errorf("bootstrap env missing %q", expected)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		for _, path := range []string{normalPath, bootstrapPath} {
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm() != 0600 {
+				t.Errorf("%s permissions = %o, want 600", path, info.Mode().Perm())
+			}
+		}
+	}
+}
