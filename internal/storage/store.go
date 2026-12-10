@@ -229,7 +229,7 @@ func (s *Store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	version, err := s.ActiveVersion(site)
+	version, err := s.ActiveVersion(r.Context(), site)
 	if err != nil {
 		http.NotFound(w, r)
 		return
