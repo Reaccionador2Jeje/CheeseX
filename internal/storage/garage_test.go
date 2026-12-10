@@ -14,7 +14,9 @@ func TestParseGarageEndpoint(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "local Garage", raw: "http://127.0.0.1:3900", wantHost: "127.0.0.1:3900"},
+		{name: "localhost Garage", raw: "http://localhost:3900", wantHost: "localhost:3900"},
 		{name: "TLS Garage", raw: "https://s3.example.test", wantHost: "s3.example.test", wantSecure: true},
+		{name: "remote HTTP rejected", raw: "http://s3.example.test", wantErr: true},
 		{name: "endpoint with path rejected", raw: "https://s3.example.test/storage", wantErr: true},
 		{name: "credentials rejected", raw: "https://user:pass@s3.example.test", wantErr: true},
 		{name: "missing scheme rejected", raw: "s3.example.test:3900", wantErr: true},
