@@ -1,0 +1,12 @@
+services:
+  garage:
+    image: dxflrs/garage:v2.6.0
+    container_name: cheesex-garage
+    restart: unless-stopped
+    network_mode: host
+    command: ["/garage", "server"]
+    volumes:
+      # The generated TOML contains the pool's shared RPC secret.
+      - ${CHEESEX_GARAGE_CONFIG:?Set CHEESEX_GARAGE_CONFIG to the private garage.toml}:/etc/garage.toml:ro
+      - ${CHEESEX_GARAGE_META_DIR:-./garage-meta}:/var/lib/garage/meta
+      - ${CHEESEX_GARAGE_DATA_DIR:-./garage-data}:/var/lib/garage/data
