@@ -31,8 +31,6 @@ on:
       - "test-support/**"
       - ".github/workflows/native-node-ci.yml"
   workflow_dispatch:
-  release:
-    types: [published]
 
 permissions:
   contents: read
@@ -66,45 +64,6 @@ jobs:
         run: go test -mod=mod ./...
       - name: Run Go vet
         run: go vet -mod=mod ./...
-
-  publish-npm:
-    name: Publish package to npm
-    if: github.event_name == 'release'
-    needs:
-      - cli-tests
-      - go-tests
-      - linux-arm64
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.release.tag_name }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
-      - name: Verify release tag matches package version
-        run: |
-          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
-          RELEASE_TAG="${GITHUB_REF_NAME}"
-          if [ "v${PACKAGE_VERSION}" != "${RELEASE_TAG}" ]; then
-            echo "Release tag ${RELEASE_TAG} does not match package version v${PACKAGE_VERSION}." >&2
-            exit 1
-          fi
-      - name: Verify native binary assets exist on the GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view "${GITHUB_REF_NAME}" --json assets --jq '.assets[].name' > release-assets.txt
-          grep -Fxq "cheesex-node-linux-arm64" release-assets.txt
-          grep -Fxq "cheesex-node-linux-arm64.sha256" release-assets.txt
-      - name: Publish to npm with provenance
-        run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   linux-arm64:
     name: Build and smoke-test Linux ARM64
