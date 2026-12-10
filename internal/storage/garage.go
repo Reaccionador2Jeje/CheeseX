@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,8 +52,8 @@ func GarageConfigFromEnv() (GarageConfig, error) {
 		MaxFileBytes: 10 << 20,
 	}
 	if raw := strings.TrimSpace(os.Getenv("CHEESEX_STORAGE_MAX_FILE_BYTES")); raw != "" {
-		var parsed int64
-		if _, err := fmt.Sscan(raw, &parsed); err != nil || parsed <= 0 {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed <= 0 {
 			return GarageConfig{}, errors.New("CHEESEX_STORAGE_MAX_FILE_BYTES must be a positive integer")
 		}
 		cfg.MaxFileBytes = parsed
