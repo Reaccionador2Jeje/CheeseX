@@ -11,7 +11,7 @@ ALTER TABLE cxvi_towers
 
 ALTER TABLE cxvi_towers
     ADD CONSTRAINT cxvi_towers_linux_status_check
-    CHECK (linux_status IN ('not_selected', 'selected', 'queued', 'running', 'failed'));
+    CHECK (linux_status IN ('not_selected', 'selected', 'queued', 'running', 'stopped', 'failed'));
 
 ALTER TABLE cxvi_towers
     DROP CONSTRAINT IF EXISTS cxvi_towers_linux_profile_check;
