@@ -137,5 +137,32 @@ jobs:
           package-manager-cache: false
       - name: Install current npm CLI
         run: npm install --global npm@latest
-      - name: Publish package after native release exists
-        run: npm publish --access public
+      - name: Verify every native binary is attached to the matching GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          gh release view "v${VERSION}" --json assets --jq '.assets[].name' > release-assets.txt
+          for asset in \
+            cheesex-node-linux-amd64 \
+            cheesex-node-linux-amd64.sha256 \
+            cheesex-node-linux-arm64 \
+            cheesex-node-linux-arm64.sha256 \
+            cheesex-node-windows-amd64.exe \
+            cheesex-node-windows-amd64.exe.sha256 \
+            cheesex-node-windows-arm64.exe \
+            cheesex-node-windows-arm64.exe.sha256 \
+            cheesex-node-darwin-amd64 \
+            cheesex-node-darwin-amd64.sha256 \
+            cheesex-node-darwin-arm64 \
+            cheesex-node-darwin-arm64.sha256 \
+            cheesex-node-android-arm64 \
+            cheesex-node-android-arm64.sha256
+          do
+            grep -Fxq "$asset" release-assets.txt || {
+              echo "Missing release asset: $asset" >&2
+              exit 1
+            }
+          done
+      - name: Publish package with provenance
+        run: npm publish --access public --provenance
