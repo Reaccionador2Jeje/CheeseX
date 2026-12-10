@@ -9,7 +9,9 @@ From the repository root:
 ```bash
 cd cloudflare/worker
 npx wrangler d1 migrations apply cheesex-control-plane --remote
-npx wrangler secret put CXVI_TOKEN
+export CXVI_TOKEN="$(openssl rand -hex 32)"
+printf '%s' "$CXVI_TOKEN" | npx wrangler secret put CXVI_TOKEN
+printf 'Save this token privately: %s\\n' "$CXVI_TOKEN"
 npx wrangler deploy
 ```
 
