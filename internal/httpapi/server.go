@@ -4,10 +4,10 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -34,15 +34,19 @@ func New() http.Handler {
 	if err != nil {
 		store, _ = registry.Open(filepath.Join(os.TempDir(), "cheesex-fallback", "registry.json"))
 	}
-	storageStore := openStorage(defaultStorageDir())
+	storageStore, storageErr := storage.NewGarageFromEnv()
+	if storageErr != nil {
+		log.Printf("CheeseX Storage unavailable: %v", storageErr)
+	}
 	return NewWithRegistryAndStorage(store, os.Getenv("CHEESEX_ENROLLMENT_TOKEN"), os.Getenv("CHEESEX_STORAGE_TOKEN"), storageStore)
 }
 
 func NewWithRegistry(store *registry.Store, enrollmentToken string) http.Handler {
-	return NewWithRegistryAndStorage(store, enrollmentToken, os.Getenv("CHEESEX_STORAGE_TOKEN"), openStorage(defaultStorageDir()))
+	storageStore, _ := storage.NewGarageFromEnv()
+	return NewWithRegistryAndStorage(store, enrollmentToken, os.Getenv("CHEESEX_STORAGE_TOKEN"), storageStore)
 }
 
-func NewWithRegistryAndStorage(store *registry.Store, enrollmentToken, storageToken string, storageStore *storage.Store) http.Handler {
+func NewWithRegistryAndStorage(store *registry.Store, enrollmentToken, storageToken string, storageStore storage.Backend) http.Handler {
 	mux := http.NewServeMux()
 	engine := workload.New()
 	mux.HandleFunc("GET /v1/containers", func(w http.ResponseWriter, r *http.Request) { listWorkloads(w, r, engine, "container") })
@@ -130,37 +134,62 @@ func NewWithRegistryAndStorage(store *registry.Store, enrollmentToken, storageTo
 		}
 		writeJSON(w, http.StatusOK, provider)
 	})
-	mux.Handle("GET /sites/", storageStore)
+	if storageStore == nil {
+		mux.HandleFunc("GET /sites/", func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "CheeseX Storage is not configured. Set the CHEESEX_GARAGE_* environment variables.", http.StatusServiceUnavailable)
+		})
+	} else {
+		mux.Handle("GET /sites/", storageStore)
+		mux.Handle("HEAD /sites/", storageStore)
+	}
 	mux.HandleFunc("PUT /v1/storage/sites/{site}/versions/{version}/{file...}", func(w http.ResponseWriter, r *http.Request) {
 		if !storageAuthorized(w, r, storageToken) { return }
-		size, err := storageStore.Put(r.PathValue("site"), r.PathValue("version"), r.PathValue("file"), r.Body)
+		if storageStore == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Garage storage is not configured; set CHEESEX_GARAGE_ENDPOINT, CHEESEX_GARAGE_ACCESS_KEY, CHEESEX_GARAGE_SECRET_KEY and CHEESEX_GARAGE_BUCKET"})
+			return
+		}
+		size, err := storageStore.Put(r.Context(), r.PathValue("site"), r.PathValue("version"), r.PathValue("file"), r.Header.Get("Content-Type"), r.Body)
 		if err != nil {
-			status := http.StatusUnprocessableEntity
+			status := http.StatusBadGateway
 			if errors.Is(err, storage.ErrTooLarge) { status = http.StatusRequestEntityTooLarge }
+			if errors.Is(err, storage.ErrInvalidPath) { status = http.StatusUnprocessableEntity }
 			if errors.Is(err, storage.ErrQuotaExceeded) { status = http.StatusInsufficientStorage }
 			writeJSON(w, status, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusCreated, map[string]any{"uploaded": true, "site": r.PathValue("site"), "version": r.PathValue("version"), "path": r.PathValue("file"), "bytes": size})
+		writeJSON(w, http.StatusCreated, map[string]any{"uploaded": true, "site": r.PathValue("site"), "version": r.PathValue("version"), "path": r.PathValue("file"), "bytes": size, "storage": "garage"})
 	})
 	mux.HandleFunc("POST /v1/storage/sites/{site}/versions/{version}/publish", func(w http.ResponseWriter, r *http.Request) {
 		if !storageAuthorized(w, r, storageToken) { return }
-		if err := storageStore.Publish(r.PathValue("site"), r.PathValue("version")); err != nil {
-			status := http.StatusUnprocessableEntity
+		if storageStore == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Garage storage is not configured"})
+			return
+		}
+		if err := storageStore.Publish(r.Context(), r.PathValue("site"), r.PathValue("version")); err != nil {
+			status := http.StatusBadGateway
 			if errors.Is(err, storage.ErrIndexMissing) { status = http.StatusConflict }
+			if errors.Is(err, storage.ErrInvalidPath) { status = http.StatusUnprocessableEntity }
 			writeJSON(w, status, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"published": true, "site": r.PathValue("site"), "version": r.PathValue("version"), "url_path": "/sites/" + r.PathValue("site") + "/"})
+		writeJSON(w, http.StatusOK, map[string]any{"published": true, "site": r.PathValue("site"), "version": r.PathValue("version"), "url_path": "/sites/" + r.PathValue("site") + "/", "storage": "garage"})
 	})
 	mux.HandleFunc("GET /v1/storage/sites/{site}/status", func(w http.ResponseWriter, r *http.Request) {
 		if !storageAuthorized(w, r, storageToken) { return }
-		version, err := storageStore.ActiveVersion(r.PathValue("site"))
-		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "site has no published version"})
+		if storageStore == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Garage storage is not configured"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"site": r.PathValue("site"), "active_version": version, "storage": "provider-local"})
+		version, err := storageStore.ActiveVersion(r.Context(), r.PathValue("site"))
+		if err != nil {
+			if errors.Is(err, storage.ErrGarageObjectMissing) {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "site has no published version"})
+			} else {
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "could not read site status from Garage"})
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"site": r.PathValue("site"), "active_version": version, "storage": "garage"})
 	})
 	mux.HandleFunc("POST /v1/scheduler/plan", func(w http.ResponseWriter, r *http.Request) {
 		var request scheduler.Request
@@ -183,43 +212,32 @@ func NewWithRegistryAndStorage(store *registry.Store, enrollmentToken, storageTo
 // NewPublicHosting exposes only published static files. It deliberately does
 // not expose the node administration, provider registry, or Docker APIs.
 func NewPublicHosting() http.Handler {
-	return NewPublicHostingWithStore(openStorage(defaultStorageDir()))
+	backend, err := storage.NewGarageFromEnv()
+	if err != nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "CheeseX Storage is unavailable: configure Garage S3 credentials on this provider", http.StatusServiceUnavailable)
+		})
+	}
+	return NewPublicHostingWithStore(backend)
 }
 
-func NewPublicHostingWithStore(store *storage.Store) http.Handler {
+func NewPublicHostingWithStore(backend storage.Backend) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		store.ServeHTTP(w, r)
-	})
-}
-
-func defaultStorageDir() string {
-	if configured := os.Getenv("CHEESEX_STORAGE_DIR"); configured != "" { return configured }
-	configDir, err := os.UserConfigDir()
-	if err != nil { return filepath.Join(os.TempDir(), "CheeseX", "storage") }
-	return filepath.Join(configDir, "CheeseX", "storage")
-}
-
-func openStorage(root string) *storage.Store {
-	maxStorageBytes := int64(10 << 30)
-	if configured := os.Getenv("CHEESEX_STORAGE_MAX_BYTES"); configured != "" {
-		parsed, err := strconv.ParseInt(configured, 10, 64)
-		if err != nil || parsed <= 0 {
-			panic("CHEESEX_STORAGE_MAX_BYTES must be a positive integer")
+		if backend == nil {
+			http.Error(w, "CheeseX Storage is not configured for Garage", http.StatusServiceUnavailable)
+			return
 		}
-		maxStorageBytes = parsed
-	}
-	store, err := storage.OpenWithLimits(root, maxStaticFileBytes, maxStorageBytes)
-	if err != nil { panic("initialize CheeseX local storage: " + err.Error()) }
-	return store
+		backend.ServeHTTP(w, r)
+	})
 }
 
 func storageAuthorized(w http.ResponseWriter, r *http.Request, token string) bool {
 	if token == "" {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "local storage administration is disabled; configure CHEESEX_STORAGE_TOKEN"})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "storage administration is disabled; configure CHEESEX_STORAGE_TOKEN"})
 		return false
 	}
 	if !validBearer(r, token) {
