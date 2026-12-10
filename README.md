@@ -326,7 +326,7 @@ cheesex storage pools create \
 cheesex storage pools list
 ~~~
 
-Keep the generated RPC secret available only on the trusted operator machine while issuing invitations. For every provider, create a one-time invitation:
+The Worker encrypts the RPC secret when the pool is created; the local environment variable can be unset immediately. Providers receive the secret only through their own one-time authenticated invitation. For every provider, create a one-time invitation:
 
 ~~~sh
 cheesex storage invites create \
