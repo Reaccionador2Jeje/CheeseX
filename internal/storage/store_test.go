@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,8 +19,8 @@ func newTestStore(t *testing.T) *Store {
 
 func TestPutPublishAndServe(t *testing.T) {
 	store := newTestStore(t)
-	if _, err := store.Put("demo", "v1", "index.html", strings.NewReader("<h1>CheeseX</h1>")); err != nil { t.Fatal(err) }
-	if err := store.Publish("demo", "v1"); err != nil { t.Fatal(err) }
+	if _, err := store.Put(context.Background(), "demo", "v1", "index.html", "text/html", strings.NewReader("<h1>CheeseX</h1>")); err != nil { t.Fatal(err) }
+	if err := store.Publish(context.Background(), "demo", "v1"); err != nil { t.Fatal(err) }
 
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/sites/demo/", nil)
@@ -31,8 +32,8 @@ func TestPutPublishAndServe(t *testing.T) {
 
 func TestPublishRequiresIndex(t *testing.T) {
 	store := newTestStore(t)
-	if _, err := store.Put("demo", "v1", "app.js", strings.NewReader("console.log(1)")); err != nil { t.Fatal(err) }
-	if err := store.Publish("demo", "v1"); err != ErrIndexMissing { t.Fatalf("expected ErrIndexMissing, got %v", err) }
+	if _, err := store.Put(context.Background(), "demo", "v1", "app.js", "application/javascript", strings.NewReader("console.log(1)")); err != nil { t.Fatal(err) }
+	if err := store.Publish(context.Background(), "demo", "v1"); err != ErrIndexMissing { t.Fatalf("expected ErrIndexMissing, got %v", err) }
 }
 
 func TestPutRejectsTraversalAndOversize(t *testing.T) {
@@ -40,7 +41,7 @@ func TestPutRejectsTraversalAndOversize(t *testing.T) {
 	for _, name := range []string{"../outside", "/absolute", "a/../../outside", "bad\\path"} {
 		if _, err := store.Put("demo", "v1", name, strings.NewReader("x")); err == nil { t.Errorf("expected invalid path for %q", name) }
 	}
-	if _, err := store.Put("demo", "v1", "large.bin", strings.NewReader(strings.Repeat("x", 33))); err != ErrTooLarge {
+	if _, err := store.Put(context.Background(), "demo", "v1", "large.bin", "application/octet-stream", strings.NewReader(strings.Repeat("x", 33))); err != ErrTooLarge {
 		t.Fatalf("expected ErrTooLarge, got %v", err)
 	}
 }
@@ -52,8 +53,8 @@ func TestServeDoesNotFollowEscapingSymlink(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "secret.txt")
 	if err := os.WriteFile(outside, []byte("secret"), 0600); err != nil { t.Fatal(err) }
 	if err := os.Symlink(outside, filepath.Join(siteDir, "secret.txt")); err != nil { t.Skipf("symlinks unavailable: %v", err) }
-	if _, err := store.Put("demo", "v1", "index.html", strings.NewReader("ok")); err != nil { t.Fatal(err) }
-	if err := store.Publish("demo", "v1"); err != nil { t.Fatal(err) }
+	if _, err := store.Put(context.Background(), "demo", "v1", "index.html", "text/html", strings.NewReader("ok")); err != nil { t.Fatal(err) }
+	if err := store.Publish(context.Background(), "demo", "v1"); err != nil { t.Fatal(err) }
 	response := httptest.NewRecorder()
 	store.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/sites/demo/secret.txt", nil))
 	if response.Code != http.StatusNotFound { t.Fatalf("expected 404, got %d", response.Code) }
@@ -63,8 +64,8 @@ func TestStorageQuotaRejectsWritesWithoutReplacingExistingFile(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "quota-sites")
 	store, err := OpenWithLimits(root, 32, 10)
 	if err != nil { t.Fatal(err) }
-	if _, err := store.Put("demo", "v1", "index.html", strings.NewReader("12345678")); err != nil { t.Fatal(err) }
-	if _, err := store.Put("demo", "v1", "extra.txt", strings.NewReader("123")); err != ErrQuotaExceeded {
+	if _, err := store.Put(context.Background(), "demo", "v1", "index.html", "text/html", strings.NewReader("12345678")); err != nil { t.Fatal(err) }
+	if _, err := store.Put(context.Background(), "demo", "v1", "extra.txt", "text/plain", strings.NewReader("123")); err != ErrQuotaExceeded {
 		t.Fatalf("expected quota error, got %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(root, "demo", "v1", "index.html"))
