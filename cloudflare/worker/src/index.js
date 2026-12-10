@@ -202,6 +202,81 @@ async function hostingAPI(request, env, url) {
   return null;
 }
 
+
+const cxviLinuxImages = {
+  ubuntu: { version: "24.04", image: "docker.io/library/ubuntu:24.04" },
+  debian: { version: "13", image: "docker.io/library/debian:trixie-slim" },
+  alpine: { version: "3.25", image: "docker.io/library/alpine:3.25" },
+  fedora: { version: "45", image: "docker.io/library/fedora:45" },
+  arch: { version: "rolling", image: "docker.io/library/archlinux:latest" }
+};
+
+async function cxviLinuxAPI(request, env, url) {
+  const path = url.pathname;
+  if (request.method === "POST" && path === "/v1/cxvi/linux/jobs") {
+    const supplied = bearer(request);
+    if (!env.CXVI_TOKEN || !supplied || !constantTimeEqual(await sha256(supplied), await sha256(env.CXVI_TOKEN))) {
+      return json({ error: "CXVI authorization required" }, 401);
+    }
+    let input;
+    try { input = await readJSON(request); } catch { return json({ error: "invalid Linux tower job" }, 400); }
+    const towerId = typeof input.tower_id === "string" ? input.tower_id.trim() : "";
+    const distro = typeof input.distro === "string" ? input.distro.trim().toLowerCase() : "";
+    const cpuMilli = input.cpu_milli;
+    const memoryMiB = input.memory_mib;
+    if (!/^[0-9a-f-]{36}$/i.test(towerId) || !cxviLinuxImages[distro] ||
+        !Number.isInteger(cpuMilli) || cpuMilli < 100 || cpuMilli > 64000 ||
+        !Number.isInteger(memoryMiB) || memoryMiB < 64 || memoryMiB > 262144) {
+      return json({ error: "tower_id, supported distro, cpu_milli (100-64000), and memory_mib (64-262144) are required" }, 422);
+    }
+    const cpuCores = Math.ceil(cpuMilli / 1000);
+    const provider = await env.DB.prepare(
+      "SELECT id FROM providers WHERE platform='linux' AND datetime(updated_at) >= datetime('now','-90 seconds') AND cpu_available >= ? AND memory_available_mb >= ? ORDER BY (cpu_available * memory_available_mb) ASC LIMIT 1"
+    ).bind(cpuCores, memoryMiB).first();
+    if (!provider) return json({ error: "no online Linux provider has enough available capacity" }, 409);
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const profile = cxviLinuxImages[distro];
+    await env.DB.prepare(
+      "INSERT INTO cxvi_linux_jobs (id,provider_id,tower_id,distro,image,cpu_milli,memory_mib,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'queued',?,?)"
+    ).bind(id, provider.id, towerId, distro, profile.image, cpuMilli, memoryMiB, now, now).run();
+    return json({ job: { id, provider_id: provider.id, tower_id: towerId, distro, version: profile.version, image: profile.image, cpu_milli: cpuMilli, memory_mib: memoryMiB, status: "queued", created_at: now } }, 202);
+  }
+
+  const claim = path.match(/^\/v1\/providers\/([0-9a-f-]+)\/cxvi\/linux-jobs\/claim$/i);
+  if (request.method === "POST" && claim) {
+    const providerId = claim[1];
+    if (!(await providerAuthorized(request, env, providerId))) return json({ error: "invalid provider credentials" }, 401);
+    const provider = await env.DB.prepare("SELECT platform,updated_at FROM providers WHERE id=?").bind(providerId).first();
+    if (!provider || provider.platform !== "linux" || Date.now() - Date.parse(provider.updated_at) > 90000) return json({ error: "provider is not an online Linux node" }, 409);
+    const job = await env.DB.prepare("SELECT id,tower_id,distro,image,cpu_milli,memory_mib FROM cxvi_linux_jobs WHERE provider_id=? AND status='queued' ORDER BY created_at LIMIT 1").bind(providerId).first();
+    if (!job) return json({ job: null });
+    const now = new Date().toISOString();
+    const claimed = await env.DB.prepare("UPDATE cxvi_linux_jobs SET status='claimed',claimed_at=?,updated_at=? WHERE id=? AND provider_id=? AND status='queued'").bind(now,now,job.id,providerId).run();
+    if (!claimed.meta || claimed.meta.changes !== 1) return json({ job: null });
+    return json({ job: { ...job, status: "claimed", claimed_at: now } });
+  }
+
+  const statusMatch = path.match(/^\/v1\/providers\/([0-9a-f-]+)\/cxvi\/linux-jobs\/([0-9a-f-]+)\/status$/i);
+  if (request.method === "POST" && statusMatch) {
+    const providerId = statusMatch[1], jobId = statusMatch[2];
+    if (!(await providerAuthorized(request, env, providerId))) return json({ error: "invalid provider credentials" }, 401);
+    let input;
+    try { input = await readJSON(request); } catch { return json({ error: "invalid job status" }, 400); }
+    if (!["running","succeeded","failed"].includes(input.status) ||
+        (input.message !== undefined && (typeof input.message !== "string" || input.message.length > 500)) ||
+        (input.container_id !== undefined && (typeof input.container_id !== "string" || input.container_id.length > 128))) {
+      return json({ error: "invalid job status, message, or container_id" }, 422);
+    }
+    const now = new Date().toISOString();
+    const result = await env.DB.prepare("UPDATE cxvi_linux_jobs SET status=?,message=?,container_id=COALESCE(?,container_id),updated_at=? WHERE id=? AND provider_id=? AND status IN ('claimed','running')")
+      .bind(input.status,input.message || null,input.container_id || null,now,jobId,providerId).run();
+    if (!result.meta || result.meta.changes !== 1) return json({ error: "claimed Linux tower job not found" }, 404);
+    return json({ job_id: jobId, status: input.status, updated_at: now });
+  }
+  return null;
+}
+
 async function serveStaticSite(request, env, url) {
   if (!url.pathname.startsWith("/sites/")) return null;
   return new Response(
@@ -212,6 +287,10 @@ async function serveStaticSite(request, env, url) {
 
 async function api(request, env, url) {
   const path = url.pathname;
+  if (path.startsWith("/v1/cxvi/") || /\/cxvi\/linux-jobs\//.test(path)) {
+    const result = await cxviLinuxAPI(request, env, url);
+    if (result) return result;
+  }
   if (path.startsWith("/v1/storage/")) {
     const result = await storageAPI(request, env, url);
     if (result) return result;
