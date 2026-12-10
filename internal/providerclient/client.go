@@ -88,6 +88,9 @@ func Run(ctx context.Context, opts Options, logf func(string, ...any)) error {
 		endpoint := fmt.Sprintf("%s/v1/providers/%s/heartbeat", base, url.PathEscape(creds.ProviderID))
 		if e = requestJSON(ctx, client, http.MethodPost, endpoint, creds.Token, payload, &result); e != nil { return e }
 		logf("Heartbeat OK · CPU %d/%d · memory %d/%d MB", payload.CPUAvailable, payload.CPUTotal, payload.MemoryAvailableMB, payload.MemoryTotalMB)
+		if jobErr := processLinuxJobs(ctx, client, base, creds, logf); jobErr != nil {
+			logf("CXVI Linux job processing failed: %v", jobErr)
+		}
 		if creds.Storage != nil && creds.Storage.Registered {
 			if storageErr := storageHeartbeat(ctx, client, creds); storageErr != nil {
 				logf("Storage heartbeat failed: %v", storageErr)
