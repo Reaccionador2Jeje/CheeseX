@@ -10,7 +10,7 @@ CheeseX is designed as a distributed cloud platform: compute, containers, storag
 |---|---|---|
 | CheeseX Containers | Docker-based container workloads | Foundation |
 | CheeseX Compute | CPU and memory capacity allocation | Foundation |
-| CheeseX Storage | Distributed persistent storage | Planned |
+| CheeseX Storage | Garage object storage pools with trusted providers and zone-aware replication. | Foundation |
 | CheeseX Database | Managed database services | Planned |
 | CheeseX Hosting | Static websites and Docker application hosting | First implementation |
 | CheeseX Networks | Private connectivity between services | Planned |
@@ -19,7 +19,9 @@ CheeseX is designed as a distributed cloud platform: compute, containers, storag
 ## Current implementation
 
 - Go-based CheeseX Node for Linux, Windows, macOS and Android (Termux on ARM64).
-- Garage-backed versioned static-site storage using its S3-compatible API, authenticated node uploads, active-version metadata and a separate read-only public file listener.
+- Garage-backed versioned static-site storage using its S3-compatible API, authenticated uploads, active-version metadata and a read-only public file listener.
+- Opt-in Garage Storage Pools with one-time provider invitations, encrypted pool RPC secrets, per-provider S3 credentials, node identity registration and storage heartbeats.
+- Zone-aware layout planning that requires the configured number of distinct online failure zones and leaves layout application to the operator.
 - Persistent provider registry in Cloudflare D1 for the public Control Plane; JSON registry remains available for the local Go development API.
 - Enrollment protected by a control-plane bootstrap secret.
 - Per-provider random bearer tokens; only token hashes are stored.
@@ -277,11 +279,172 @@ Upload all files under a new version name (for example v2) before publishing it.
 
 ### Production Garage clusters
 
-The Compose profile above is for local development only. For production, follow Garage's official multi-node deployment guide: https://garagehq.deuxfleurs.fr/documentation/cookbook/real-world/
+The single-node Compose profile above is only for local development. It uses replication factor 1 and has no redundancy. A production Storage Pool is a Garage cluster where every member has the same replication factor, the same RPC secret and mutually reachable RPC addresses. Garage recommends three nodes in three distinct failure zones for three-way replication. Its official deployment guide is https://garagehq.deuxfleurs.fr/documentation/cookbook/real-world/.
 
-Use a consistent replication factor on every node and a factor of 3 only when at least three storage nodes can be placed in separate failure zones. All members must share the same RPC secret and have routable RPC addresses; do not expose the admin API publicly. Keep the S3 API behind HTTPS and restrict the Garage RPC port to cluster members.
+A Garage pool is a **trust domain**. Every member shares the cluster RPC secret and every CheeseX member key is granted read/write access to the pool's shared S3 bucket. The keys are different so they can be rotated or revoked independently, but they do not isolate one provider's objects from the other members. Only invite providers whose operators are trusted with all data in that pool. Use a separate pool for a separate trust group. Do not admit arbitrary, unknown or untrusted computers into one pool.
 
-A one-node Garage installation has no redundancy. Replication also consumes physical capacity: with three replicas, usable storage is lower than the sum of all provider disks. Providers must contribute persistent storage and reliable network connectivity; an offline provider cannot serve its own public listener, even though Garage can continue operating when its configured replica/zone availability allows it.
+Garage nodes must be able to reach each other on TCP port 3901 using a stable private address. Use a private overlay such as WireGuard, Nebula or another operator-managed mesh when providers are behind NAT/CGNAT. The address given to an invitation becomes that node's rpc_public_addr. Keep port 3901 reachable only within the trusted pool network. The S3 public endpoint must be HTTPS and should use a reverse proxy that forwards to a healthy Garage S3 listener. Garage's admin endpoint must remain private.
+
+Replication consumes physical capacity: three replicas use more disk than one copy, and available capacity is constrained by the cluster layout. Every provider contributes its own persistent metadata and object-data directories. Never point the Garage volumes at temporary directories.
+
+### Creating a CheeseX Storage Pool
+
+The following endpoints are added by the Storage Pools migration. Apply migration 0005 and deploy the Worker version containing these routes before using the API. They are not applied to the live Cloudflare database by this code change:
+
+~~~sh
+cd cloudflare/worker
+npx wrangler d1 migrations apply cheesex-control-plane --remote
+npx wrangler deploy
+~~~
+
+Configure two Worker secrets. STORAGE_TOKEN authorizes Storage operator actions. STORAGE_ENCRYPTION_KEY is a 32-byte random hex key used to encrypt the Garage RPC secret and invitation S3 credentials at rest in D1:
+
+~~~sh
+openssl rand -hex 32
+npx wrangler secret put STORAGE_TOKEN
+npx wrangler secret put STORAGE_ENCRYPTION_KEY
+~~~
+
+Save a secure offline backup of STORAGE_ENCRYPTION_KEY. Losing it means the Worker cannot decrypt existing pool secrets or pending invitation credentials. Do not put either secret in the dashboard, browser code, repository, or provider command-line arguments.
+
+Create a pool. The S3 endpoint is the public HTTPS URL that will front the Garage S3 API. The bucket name is chosen now and is created by Garage during the first-node bootstrap. The RPC secret is generated once and is distributed only through provider invitations:
+
+~~~sh
+export CHEESEX_API_URL="https://cheesex-control-plane.cristopheriguaran-7.workers.dev"
+export STORAGE_TOKEN="YOUR_STORAGE_OPERATOR_TOKEN"
+rpc_secret="$(openssl rand -hex 32)"
+
+payload="$(jq -n \
+  --arg name "shared-storage" \
+  --arg endpoint "https://s3.example.net" \
+  --arg bucket "cheesex-shared" \
+  --arg rpc "$rpc_secret" \
+  '{name:$name,replication_factor:3,s3_endpoint:$endpoint,s3_bucket:$bucket,s3_region:"garage",rpc_secret:$rpc}')"
+
+curl --fail-with-body -sS -X POST "$CHEESEX_API_URL/v1/storage/pools" \
+  -H "Authorization: Bearer $STORAGE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "$payload"
+unset rpc_secret payload
+~~~
+
+The response contains the pool ID but never returns the RPC secret. Store the pool ID from the response.
+
+### Inviting the first provider (bootstrap node)
+
+Enroll the first Linux provider with the normal CheeseX provider process, then obtain its provider ID from GET /v1/providers. Choose a private mesh RPC address reachable by all Garage members and a zone name that identifies a real independent failure domain (for example, a different site or datacenter, not merely a different computer in the same room).
+
+Generate the first S3 access key and secret. Keep these values private; the first Garage node will use them to create the initial bucket/key:
+
+~~~sh
+bootstrap_access_key="GK$(openssl rand -hex 16)"
+bootstrap_secret_key="$(openssl rand -hex 32)"
+~~~
+
+Create a one-time invitation. The response includes invitation_code; deliver that code privately to the invited provider. The access/secret values supplied here must be the same values used for the initial Garage bucket/key:
+
+~~~sh
+curl --fail-with-body -sS -X POST "$CHEESEX_API_URL/v1/storage/pools/POOL_ID/invites" \
+  -H "Authorization: Bearer $STORAGE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "$(jq -n \
+    --arg provider "PROVIDER_UUID" \
+    --arg zone "zone-a" \
+    --arg rpc "100.64.0.10:3901" \
+    --arg key "$bootstrap_access_key" \
+    --arg secret "$bootstrap_secret_key" \
+    --argjson capacity 500000000000 \
+    '{provider_id:$provider,zone:$zone,rpc_address:$rpc,capacity_bytes:$capacity,s3_access_key:$key,s3_secret_key:$secret}')"
+~~~
+
+On the provider, accept the invitation and generate the private Garage files:
+
+~~~sh
+cheesex-node storage join --invitation "ONE_TIME_INVITATION_CODE"
+cheesex-node storage config
+cheesex-node storage env --bootstrap
+~~~
+
+The generated garage.toml and compose.env are written under the user's CheeseX configuration directory with owner-only permissions. The bootstrap compose.env includes the first node's default S3 key and secret. Keep both files private.
+
+Create persistent directories, then start only the first node with the bootstrap Compose file:
+
+~~~sh
+docker compose --env-file "$HOME/.config/CheeseX/garage/compose.env" \
+  -f deploy/garage/bootstrap-compose.yaml up -d
+~~~
+
+The bootstrap profile starts Garage with the pool's shared RPC secret and creates the initial S3 bucket/key using the invitation credentials. It is for the first pool member only. Do not use it on later nodes.
+
+Register the actual node identity shown by Garage:
+
+~~~sh
+docker exec cheesex-garage /garage node id
+cheesex-node storage register --garage-node-id "FULL_64_CHARACTER_GARAGE_NODE_ID"
+~~~
+
+Keep the provider agent running. If cheesex-node connect was already running before the invitation was accepted, restart it so it loads the saved Storage membership and begins sending Storage heartbeats.
+
+### Inviting additional providers
+
+For each additional enrolled Linux provider, create a distinct Garage key on an existing Garage node, then grant that key access to the shared bucket:
+
+~~~sh
+garage key create cheesex-node-b
+garage bucket allow --read --write cheesex-shared --key cheesex-node-b
+garage key info cheesex-node-b
+~~~
+
+Copy that new key ID and secret into the next invitation request. Use the next provider UUID, a different zone, its reachable mesh RPC address and its contributed capacity. Never reuse the bootstrap/default key on all machines.
+
+On the additional provider:
+
+~~~sh
+cheesex-node storage join --invitation "ONE_TIME_INVITATION_CODE"
+cheesex-node storage config
+cheesex-node storage env
+docker compose --env-file "$HOME/.config/CheeseX/garage/compose.env" \
+  -f deploy/garage/provider-compose.yaml up -d
+docker exec cheesex-garage /garage node id
+cheesex-node storage register --garage-node-id "FULL_64_CHARACTER_GARAGE_NODE_ID"
+~~~
+
+The invitation is single-use and expires. If it is lost or consumed before the provider finishes joining, create a fresh invitation. The node ID is stored in its persistent metadata directory; do not discard that directory after registration.
+
+### Reviewing and applying the Garage layout
+
+A pool with replication factor 3 is not ready until it has at least three registered members in three different zones and every registered member is sending a fresh Storage heartbeat. The Control Plane considers a member online when its last heartbeat is no older than 90 seconds.
+
+Ask the Control Plane for the layout plan:
+
+~~~sh
+curl --fail-with-body -sS "$CHEESEX_API_URL/v1/storage/pools/POOL_ID/layout" \
+  -H "Authorization: Bearer $STORAGE_TOKEN"
+~~~
+
+When ready_to_apply is true, the response includes the exact garage layout assign commands for every pending node, then garage layout show and garage layout apply --version N. Run the assign commands on a Garage node, review the complete output from garage layout show, confirm that every intended node is in the expected zone with the expected capacity, and only then execute the returned apply command **once**.
+
+After Garage reports the new layout version as applied, confirm that version to CheeseX:
+
+~~~sh
+curl --fail-with-body -sS -X POST "$CHEESEX_API_URL/v1/storage/pools/POOL_ID/layout/applied" \
+  -H "Authorization: Bearer $STORAGE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"version":1}'
+~~~
+
+Use the exact version returned by the layout endpoint; do not copy the example version blindly. The confirmation endpoint records the operator's already-applied layout version and promotes pending members in D1. It does not run Garage commands itself and will refuse a version that is not the next version or a pool that is not ready.
+
+For a local experiment, replication factor 1 is allowed, but it provides no redundancy and is not suitable for production. For a production replicated pool, use factor 3 and at least three independent zones. If the pool changes membership later, request a fresh layout, review it, apply it manually, and confirm the next version.
+
+### What this implementation does not automate yet
+
+- The operator must provision the Garage S3 HTTPS reverse proxy and the private RPC mesh.
+- The operator creates the bucket and per-provider Garage keys; CheeseX stores invitation credentials encrypted but does not call Garage's admin API to mint them.
+- The operator reviews and applies Garage layouts manually; CheeseX records the confirmed version.
+- Provider removal, key revocation orchestration, disk replacement/rebalancing workflows and automated recovery are future work.
+- Public Hosting still requires a healthy provider listener or a separate reverse proxy/tunnel. The Control Plane does not yet route a public hostname across storage providers automatically.
+- Docker Hosting jobs remain queued; provider agents do not yet claim or execute them.
 
 For Garage's full feature set, limitations and S3 API compatibility, see https://garagehq.deuxfleurs.fr/documentation/.
 
