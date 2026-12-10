@@ -94,7 +94,24 @@ func (p *Postgres) loadChildren(ctx context.Context, t *towers.Tower) error {
 	if err!=nil{return err}
 	defer rows.Close()
 	for rows.Next(){var a towers.Allocation;if err:=rows.Scan(&a.ServiceID,&a.Resources.CPUMilli,&a.Resources.MemoryMiB);err!=nil{return err};t.Allocations=append(t.Allocations,a)}
-	return rows.Err()
+	if err:=rows.Err();err!=nil{return err}; rows.Close()
+	return p.pool.QueryRow(ctx, `SELECT COALESCE(linux_distro,''),COALESCE(linux_version,''),COALESCE(linux_image,''),linux_status,COALESCE(linux_container_id,'') FROM cxvi_towers WHERE id=$1`,t.ID).Scan(&t.LinuxDistro,&t.LinuxVersion,&t.LinuxImage,&t.LinuxStatus,&t.LinuxContainerID)
+}
+
+
+func (p *Postgres) SelectLinux(ctx context.Context, towerID, distroID string, actor string) (towers.Tower,error) {
+ distro,err:=towers.ResolveLinuxDistro(distroID); if err!=nil{return towers.Tower{},err}
+ tx,err:=p.pool.BeginTx(ctx,pgx.TxOptions{}); if err!=nil{return towers.Tower{},err}; defer tx.Rollback(ctx)
+ var status string
+ err=tx.QueryRow(ctx,`SELECT status FROM cxvi_towers WHERE id=$1 FOR UPDATE`,towerID).Scan(&status)
+ if errors.Is(err,pgx.ErrNoRows){return towers.Tower{},ErrNotFound}; if err!=nil{return towers.Tower{},err}
+ if status=="deleting"{return towers.Tower{},fmt.Errorf("%w: tower is deleting",ErrConflict)}
+ _,err=tx.Exec(ctx,`UPDATE cxvi_towers SET linux_distro=$2,linux_version=$3,linux_image=$4,linux_status='selected',linux_container_id=NULL,updated_at=now() WHERE id=$1`,towerID,distro.ID,distro.Version,distro.Image)
+ if err!=nil{return towers.Tower{},err}
+ _,err=tx.Exec(ctx,`INSERT INTO cxvi_tower_events (tower_id,event_type,actor_service_id,details) VALUES ($1,'linux.distro.selected',NULLIF($2,''),jsonb_build_object('distro',$3,'version',$4,'image',$5))`,towerID,actor,distro.ID,distro.Version,distro.Image)
+ if err!=nil{return towers.Tower{},err}
+ if err=tx.Commit(ctx);err!=nil{return towers.Tower{},err}
+ return p.GetTower(ctx,towerID)
 }
 
 func (p *Postgres) Allocate(ctx context.Context, towerID string, allocation towers.Allocation, actor string) (towers.Tower,error) {
