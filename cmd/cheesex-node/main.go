@@ -61,8 +61,9 @@ Commands:
   connect   Enroll this computer and send capacity heartbeats to CheeseX Cloud
 
 The administration API is loopback-only. The optional hosting listener serves only published static files.
-Set CHEESEX_STORAGE_TOKEN before using the local storage upload and publish endpoints.
-Static files are stored on the provider's own disk. Docker Engine is required for local workload operations.
+Configure CHEESEX_GARAGE_ENDPOINT, CHEESEX_GARAGE_ACCESS_KEY, CHEESEX_GARAGE_SECRET_KEY and CHEESEX_GARAGE_BUCKET.
+Set CHEESEX_STORAGE_TOKEN to protect uploads and publishing. Garage credentials stay on this provider.
+Docker Engine is required for local workload operations.
 `, version)
 }
 
