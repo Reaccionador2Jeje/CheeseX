@@ -183,12 +183,11 @@ func runStorage(args []string) {
 			log.Fatalf("generate Garage configuration: %v", err)
 		}
 		if *output == "" {
-			path, err := providerclient.DefaultConfigPath(*config)
+			path, err := providerclient.DefaultGarageConfigPath(*config)
 			if err != nil {
 				log.Fatal(err)
 			}
-			fmt.Printf("Garage configuration saved under %s\n", path)
-			fmt.Println("Default output: ~/.config/CheeseX/garage/garage.toml")
+			fmt.Printf("Garage configuration saved to %s\n", path)
 		} else {
 			fmt.Printf("Garage configuration saved to %s\n", *output)
 		}
