@@ -16,3 +16,22 @@ func TestDedicatedTowerEnforcesOwner(t *testing.T){
 }
 func TestRejectDuplicateMembers(t *testing.T){v:=sharedFixture();v.Members=[]Member{{NodeID:"node-a"},{NodeID:"node-a"}};if !errors.Is(v.Validate(),ErrDuplicateMember){t.Fatal("expected duplicate member rejection")}}
 func TestRejectSharedOwner(t *testing.T){v:=sharedFixture();v.OwnerServiceID="amazing";if v.Validate()==nil{t.Fatal("expected shared owner rejection")}}
+
+func TestLinuxDistroCatalog(t *testing.T) {
+ catalog:=LinuxCatalog()
+ if len(catalog)<5 { t.Fatalf("expected at least five supported distributions, got %d",len(catalog)) }
+ for _,id:=range []string{"ubuntu","debian","alpine","fedora","arch"} {
+  distro,err:=ResolveLinuxDistro(id); if err!=nil {t.Fatalf("%s should resolve: %v",id,err)}
+  if distro.Image=="" || distro.Version=="" {t.Fatalf("%s has incomplete image metadata: %+v",id,distro)}
+ }
+ if _,err:=ResolveLinuxDistro("unknown-linux");err==nil {t.Fatal("unknown distro must be rejected")}
+}
+
+func TestTowerLinuxProfileMustMatchCatalog(t *testing.T) {
+ v:=sharedFixture()
+ distro,_:=ResolveLinuxDistro("alpine")
+ v.LinuxDistro=distro.ID; v.LinuxVersion=distro.Version; v.LinuxImage=distro.Image; v.LinuxStatus=LinuxSelected
+ if err:=v.Validate();err!=nil {t.Fatalf("valid Linux profile rejected: %v",err)}
+ v.LinuxImage="untrusted.example/other:latest"
+ if err:=v.Validate();err==nil {t.Fatal("custom image must not bypass the distro catalog")}
+}
