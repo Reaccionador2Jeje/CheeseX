@@ -39,6 +39,63 @@ jobs:
         if: runner.os == 'Linux'
         run: CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -o /tmp/cheesex-node-android-arm64 ./cmd/cheesex-node
 
+
+  windows-msi-check:
+    name: Validate Windows MSI (${{ matrix.goarch }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goarch: amd64
+            wix_arch: x64
+          - goarch: arm64
+            wix_arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Install WiX Toolset
+        run: dotnet tool install --global wix
+      - name: Build Windows provider binary and MSI
+        shell: pwsh
+        env:
+          GOARCH: ${{ matrix.goarch }}
+          WIX_ARCH: ${{ matrix.wix_arch }}
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $env:GOOS = "windows"
+          $env:CGO_ENABLED = "0"
+          go build -trimpath -o dist/cheesex-node.exe ./cmd/cheesex-node
+          $binary = (Resolve-Path "dist/cheesex-node.exe").Path
+          wix build -arch $env:WIX_ARCH "-dProductVersion=0.1.6" "-dBinaryPath=$binary" -o "dist/cheesex-node-$env:GOARCH.msi" installer/windows/Product.wxs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  macos-pkg-check:
+    name: Validate macOS PKG installers
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+      - name: Build Intel and Apple Silicon packages
+        run: |
+          set -euo pipefail
+          mkdir -p dist/stage-intel/usr/local/bin dist/stage-arm64/usr/local/bin
+          GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o dist/cheesex-node-intel ./cmd/cheesex-node
+          GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o dist/cheesex-node-arm64 ./cmd/cheesex-node
+          install -m 755 dist/cheesex-node-intel dist/stage-intel/usr/local/bin/cheesex-node
+          install -m 755 dist/cheesex-node-arm64 dist/stage-arm64/usr/local/bin/cheesex-node
+          pkgbuild --root dist/stage-intel --identifier dev.atdev.cheesex.node.intel --version 0.1.6 --install-location / dist/CheeseX-Node-macos-intel.pkg
+          pkgbuild --root dist/stage-arm64 --identifier dev.atdev.cheesex.node.apple-silicon --version 0.1.6 --install-location / dist/CheeseX-Node-macos-apple-silicon.pkg
+          pkgutil --payload-files dist/CheeseX-Node-macos-intel.pkg
+          pkgutil --payload-files dist/CheeseX-Node-macos-apple-silicon.pkg
+
   garage-integration:
     runs-on: ubuntu-latest
     steps:
