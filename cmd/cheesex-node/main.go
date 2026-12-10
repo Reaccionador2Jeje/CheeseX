@@ -58,8 +58,9 @@ Usage:
   cheesex-node connect --name "My provider" --enrollment-token TOKEN
   cheesex-node storage join --invitation ONE_TIME_CODE
   cheesex-node storage config [--output /path/to/garage.toml]
-  cheesex-node storage env [--bootstrap] [--output /path/to/compose.env]
+  cheesex-node storage env [--output /path/to/compose.env]
   cheesex-node storage register --garage-node-id GARAGE_NODE_ID
+  cheesex-node storage sync
 
 Commands:
   version   Print version and platform
@@ -152,7 +153,7 @@ func runServer(args []string) {
 
 func runStorage(args []string) {
 	if len(args) == 0 {
-		fmt.Println("Usage: cheesex-node storage <join|config|env|register>")
+		fmt.Println("Usage: cheesex-node storage <join|config|env|register|sync>")
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -173,7 +174,7 @@ func runStorage(args []string) {
 		}
 		fmt.Printf("Joined Storage pool %q (%s)\n", member.PoolName, member.PoolID)
 		fmt.Printf("Assigned zone: %s · RPC address: %s · replication: %d\n", member.Zone, member.RPCPublicAddress, member.ReplicationFactor)
-		fmt.Println("Next: run cheesex-node storage config, then start Garage using deploy/garage/provider-compose.yaml.")
+		fmt.Println("Next: run cheesex-node storage config and storage env, then start Garage using deploy/garage/provider-compose.yaml.")
 	case "config":
 		flags := flag.NewFlagSet("storage config", flag.ExitOnError)
 		config := flags.String("config", "", "provider credentials file")
@@ -200,9 +201,8 @@ func runStorage(args []string) {
 		output := flags.String("output", "", "private Compose env file path")
 		metadata := flags.String("metadata-dir", "", "persistent host metadata directory")
 		data := flags.String("data-dir", "", "persistent host object-data directory")
-		bootstrap := flags.Bool("bootstrap", false, "include default S3 key/bucket variables for the first pool node only")
 		_ = flags.Parse(args[1:])
-		if err := providerclient.WriteGarageComposeEnv(*config, *output, *metadata, *data, *bootstrap); err != nil {
+		if err := providerclient.WriteGarageComposeEnv(*config, *output, *metadata, *data); err != nil {
 			log.Fatalf("generate Garage Compose environment: %v", err)
 		}
 		if *output == "" {
@@ -214,12 +214,18 @@ func runStorage(args []string) {
 		} else {
 			fmt.Printf("Private Compose environment saved to %s\n", *output)
 		}
-		if *bootstrap {
-			fmt.Println("Use deploy/garage/bootstrap-compose.yaml for the first node only.")
-		} else {
-			fmt.Println("Use deploy/garage/provider-compose.yaml for an additional pool member.")
-		}
+		fmt.Println("Use deploy/garage/provider-compose.yaml for this Garage pool member.")
 		fmt.Println("The file contains secrets and is created with owner-only permissions.")
+	case "sync":
+		flags := flag.NewFlagSet("storage sync", flag.ExitOnError)
+		config := flags.String("config", "", "provider credentials file")
+		_ = flags.Parse(args[1:])
+		member, err := providerclient.SyncStorageCredentials(ctx, *config)
+		if err != nil {
+			log.Fatalf("sync Storage credentials: %v", err)
+		}
+		fmt.Printf("S3 credentials synchronized for pool %s and bucket %s.\n", member.PoolID, member.S3Bucket)
+		fmt.Println("Restart cheesex-node serve so the Garage S3 configuration is loaded.")
 	case "register":
 		flags := flag.NewFlagSet("storage register", flag.ExitOnError)
 		config := flags.String("config", "", "provider credentials file")
@@ -236,7 +242,7 @@ func runStorage(args []string) {
 		fmt.Println("Keep cheesex-node connect running so CheeseX receives storage heartbeats.")
 	default:
 		fmt.Fprintf(os.Stderr, "unknown storage command %q\n", args[0])
-		fmt.Println("Usage: cheesex-node storage <join|config|env|register>")
+		fmt.Println("Usage: cheesex-node storage <join|config|env|register|sync>")
 		os.Exit(2)
 	}
 }
