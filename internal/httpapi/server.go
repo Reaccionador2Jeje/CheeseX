@@ -140,7 +140,6 @@ func NewWithRegistryAndStorage(store *registry.Store, enrollmentToken, storageTo
 		})
 	} else {
 		mux.Handle("GET /sites/", storageStore)
-		mux.Handle("HEAD /sites/", storageStore)
 	}
 	mux.HandleFunc("PUT /v1/storage/sites/{site}/versions/{version}/{file...}", func(w http.ResponseWriter, r *http.Request) {
 		if !storageAuthorized(w, r, storageToken) { return }
