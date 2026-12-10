@@ -200,6 +200,17 @@ async function shaHex(value) {
   return sha256(value);
 }
 
+async function encryptTestSecret(value, keyHex) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const rawKey = Uint8Array.from(keyHex.match(/../g).map((part) => parseInt(part, 16)));
+  const key = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["encrypt"]);
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, utf8.encode(value));
+  return {
+    ciphertext: Array.from(new Uint8Array(ciphertext)).map((b) => b.toString(16).padStart(2, "0")).join(""),
+    iv: Array.from(iv).map((b) => b.toString(16).padStart(2, "0")).join("")
+  };
+}
+
 test("Garage storage pools require operator authentication and keep RPC secrets encrypted", async () => {
   const DB = new FakeD1();
   const env = {
@@ -290,11 +301,13 @@ test("Garage layout needs three online zones and only records the operator's app
     STORAGE_ENCRYPTION_KEY: "33".repeat(32)
   };
   const poolId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const rpcSecret = "de".repeat(32);
+  const encryptedPoolSecret = await encryptTestSecret(rpcSecret, env.STORAGE_ENCRYPTION_KEY);
   DB.pools.set(poolId, {
     id: poolId, name: "replicated-pool", replication_factor: 3,
     s3_endpoint: "https://s3.cheesex.example", s3_bucket: "cheesex-shared",
-    s3_region: "garage", rpc_secret_ciphertext: "ciphertext", rpc_secret_iv: "iv",
-    layout_version: 0, status: "forming"
+    s3_region: "garage", rpc_secret_ciphertext: encryptedPoolSecret.ciphertext,
+    rpc_secret_iv: encryptedPoolSecret.iv, layout_version: 0, status: "forming"
   });
 
   const nodeIds = ["a".repeat(64), "b".repeat(64), "c".repeat(64)];
