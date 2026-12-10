@@ -70,9 +70,9 @@ type LinuxDistro struct {
 
 var linuxDistros = []LinuxDistro{
  {ID:"ubuntu",Name:"Ubuntu",Version:"24.04",Image:"docker.io/library/ubuntu:24.04"},
- {ID:"debian",Name:"Debian",Version:"bookworm",Image:"docker.io/library/debian:bookworm-slim"},
- {ID:"alpine",Name:"Alpine Linux",Version:"3.22",Image:"docker.io/library/alpine:3.22"},
- {ID:"fedora",Name:"Fedora",Version:"43",Image:"registry.fedoraproject.org/fedora:43"},
+ {ID:"debian",Name:"Debian",Version:"trixie",Image:"docker.io/library/debian:trixie-slim"},
+ {ID:"alpine",Name:"Alpine Linux",Version:"3.25",Image:"docker.io/library/alpine:3.25"},
+ {ID:"fedora",Name:"Fedora",Version:"45",Image:"docker.io/library/fedora:45"},
  {ID:"arch",Name:"Arch Linux",Version:"rolling",Image:"docker.io/library/archlinux:latest"},
 }
 
