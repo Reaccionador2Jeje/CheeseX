@@ -42,6 +42,7 @@ func (e *Engine) StartLinuxTower(ctx context.Context, towerID, distroID string, 
 		return LinuxTowerRuntime{},errors.New("Linux tower requires at least 100 millicores and 64 MiB, with memory capped at 262144 MiB")
 	}
 	if existing,existingErr:=e.LinuxTowerStatus(ctx,towerID); existingErr==nil {
+		if existing.Distro!=distro.ID { return LinuxTowerRuntime{},errors.New("existing Linux container uses a different distribution; remove it before changing the tower distro") }
 		if existing.State=="running" { existing.Image=distro.Image; return existing,nil }
 		if _,startErr:=e.run(ctx,"start",existing.Name);startErr!=nil{return LinuxTowerRuntime{},fmt.Errorf("restart Linux tower container: %w",startErr)}
 		existing.State="running";existing.Image=distro.Image;return existing,nil
