@@ -255,7 +255,7 @@ test("storage invitations are one-time and only accepted by their enrolled Linux
     rpc_secret_iv: encrypted.iv, layout_version: 0, status: "forming"
   });
 
-  const inviteRequest = makeRequest("https://cheesex.test/v1/storage/pools/pool-a/invites", "POST", {
+  const inviteRequest = makeRequest(`https://cheesex.test/v1/storage/pools/${poolId}/invites`, "POST", {
     provider_id: providerId, zone: "zone-a", rpc_address: "100.64.0.10:3901",
     capacity_bytes: 100000000000, s3_access_key: "GKproviderA", s3_secret_key: "s".repeat(40)
   }, env.STORAGE_TOKEN);
@@ -263,7 +263,7 @@ test("storage invitations are one-time and only accepted by their enrolled Linux
   assert.equal(invitation.status, 201);
   assert.equal(invitation.body.invitation_code.length, 64);
 
-  const acceptURL = "https://cheesex.test/v1/providers/provider-a/storage/invitations/accept";
+  const acceptURL = `https://cheesex.test/v1/providers/${providerId}/storage/invitations/accept`;
   const accepted = await readResponse(await providerStorageAPI(
     makeRequest(acceptURL, "POST", { invitation_code: invitation.body.invitation_code }, providerToken),
     env, new URL(acceptURL)
@@ -305,7 +305,7 @@ test("Garage layout needs three online zones and only records the operator's app
       id: providerId, name: "Storage " + index, platform: "linux",
       token_hash: await shaHex(providerToken)
     });
-    const inviteURL = "https://cheesex.test/v1/storage/pools/pool-layout/invites";
+    const inviteURL = `https://cheesex.test/v1/storage/pools/${poolId}/invites`;
     const invited = await readResponse(await storageAPI(makeRequest(inviteURL, "POST", {
       provider_id: providerId, zone: "zone-" + index,
       rpc_address: "100.64.0." + (10 + index) + ":3901",
@@ -328,7 +328,7 @@ test("Garage layout needs three online zones and only records the operator's app
     assert.equal(registered.status, 201);
   }
 
-  const layoutURL = "https://cheesex.test/v1/storage/pools/pool-layout/layout";
+  const layoutURL = `https://cheesex.test/v1/storage/pools/${poolId}/layout`;
   const layout = await readResponse(await storageAPI(makeRequest(layoutURL, "GET", undefined, env.STORAGE_TOKEN), env, new URL(layoutURL)));
   assert.equal(layout.status, 200);
   assert.equal(layout.body.ready_to_apply, true);
@@ -338,7 +338,7 @@ test("Garage layout needs three online zones and only records the operator's app
   assert.match(layout.body.commands[3], /garage layout show/);
   assert.match(layout.body.commands[4], /garage layout apply --version 1/);
 
-  const appliedURL = "https://cheesex.test/v1/storage/pools/pool-layout/layout/applied";
+  const appliedURL = `https://cheesex.test/v1/storage/pools/${poolId}/layout/applied`;
   const confirmed = await readResponse(await storageAPI(makeRequest(appliedURL, "POST", { version: 1 }, env.STORAGE_TOKEN), env, new URL(appliedURL)));
   assert.equal(confirmed.status, 200);
   assert.equal(confirmed.body.layout_version, 1);
