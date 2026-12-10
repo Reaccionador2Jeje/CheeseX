@@ -11,6 +11,7 @@ import (
 
 	"github.com/Reaccionador2Jeje/CheeseX/internal/virtual/persistence"
 	"github.com/Reaccionador2Jeje/CheeseX/internal/virtual/towers"
+ workload "github.com/Reaccionador2Jeje/CheeseX/internal/runtime"
 )
 
 type cxviRepository interface {
@@ -19,6 +20,7 @@ type cxviRepository interface {
 	GetTower(context.Context,string) (towers.Tower,error)
 	Allocate(context.Context,string,towers.Allocation,string) (towers.Tower,error)
  SelectLinux(context.Context,string,string,string) (towers.Tower,error)
+ SetLinuxRuntime(context.Context,string,towers.LinuxStatus,string,string) (towers.Tower,error)
 }
 
 func mountCXVI(mux *http.ServeMux) {
@@ -37,6 +39,43 @@ func mountCXVI(mux *http.ServeMux) {
 		if repo==nil { writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"CXVI PostgreSQL is unavailable; check DATABASE_URL and database connectivity"});return false }
 		return true
 	}
+
+
+	linuxEngine:=workload.New()
+	mux.HandleFunc("POST /v1/towers/{id}/linux/start",func(w http.ResponseWriter,r *http.Request){
+		if !authorized(w,r){return}
+		tower,err:=repo.GetTower(r.Context(),r.PathValue("id"));if err!=nil{cxviError(w,err);return}
+		if tower.LinuxDistro==""{writeJSON(w,http.StatusConflict,map[string]string{"error":"select a Linux distribution before starting the tower"});return}
+		if tower.LinuxStatus==towers.LinuxRunning {
+			state,statusErr:=linuxEngine.LinuxTowerStatus(r.Context(),tower.ID)
+			if statusErr==nil {writeJSON(w,http.StatusOK,map[string]any{"tower":tower,"runtime":state});return}
+		}
+		if err:=linuxEngine.Available(r.Context());err!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"Docker Engine is unavailable on this CheeseX node"});return}
+		state,err:=linuxEngine.StartLinuxTower(r.Context(),tower.ID,tower.LinuxDistro,tower.Capacity)
+		if err!=nil{
+			_,_=repo.SetLinuxRuntime(r.Context(),tower.ID,towers.LinuxFailed,"","control-plane")
+			writeJSON(w,http.StatusBadGateway,map[string]string{"error":"could not start Linux container; check Docker Engine and image availability"})
+			return
+		}
+		updated,err:=repo.SetLinuxRuntime(r.Context(),tower.ID,towers.LinuxRunning,state.ContainerID,"control-plane")
+		if err!=nil{_ = linuxEngine.DeleteLinuxTower(r.Context(),tower.ID);writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"container started but tower state could not be saved; container was removed"});return}
+		writeJSON(w,http.StatusCreated,map[string]any{"tower":updated,"runtime":state})
+	})
+	mux.HandleFunc("POST /v1/towers/{id}/linux/stop",func(w http.ResponseWriter,r *http.Request){
+		if !authorized(w,r){return}
+		tower,err:=repo.GetTower(r.Context(),r.PathValue("id"));if err!=nil{cxviError(w,err);return}
+		if tower.LinuxDistro==""{writeJSON(w,http.StatusConflict,map[string]string{"error":"tower has no selected Linux distribution"});return}
+		if err:=linuxEngine.StopLinuxTower(r.Context(),tower.ID);err!=nil{writeJSON(w,http.StatusBadGateway,map[string]string{"error":"could not stop Linux container; verify this tower is running on this node"});return}
+		updated,err:=repo.SetLinuxRuntime(r.Context(),tower.ID,towers.LinuxStopped,tower.LinuxContainerID,"control-plane")
+		if err!=nil{cxviError(w,err);return}
+		writeJSON(w,http.StatusOK,map[string]any{"tower":updated,"status":"stopped"})
+	})
+	mux.HandleFunc("GET /v1/towers/{id}/linux/runtime",func(w http.ResponseWriter,r *http.Request){
+		if !authorized(w,r){return}
+		tower,err:=repo.GetTower(r.Context(),r.PathValue("id"));if err!=nil{cxviError(w,err);return}
+		state,err:=linuxEngine.LinuxTowerStatus(r.Context(),tower.ID);if err!=nil{writeJSON(w,http.StatusNotFound,map[string]string{"error":"Linux container is not present on this node"});return}
+		writeJSON(w,http.StatusOK,map[string]any{"tower":tower,"runtime":state})
+	})
 
 	mux.HandleFunc("GET /v1/linux/distros",func(w http.ResponseWriter,r *http.Request){
 		if !authorized(w,r){return}
