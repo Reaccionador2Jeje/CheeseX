@@ -18,6 +18,7 @@ type cxviRepository interface {
 	ListTowers(context.Context) ([]towers.Tower,error)
 	GetTower(context.Context,string) (towers.Tower,error)
 	Allocate(context.Context,string,towers.Allocation,string) (towers.Tower,error)
+ SelectLinux(context.Context,string,string,string) (towers.Tower,error)
 }
 
 func mountCXVI(mux *http.ServeMux) {
@@ -36,6 +37,20 @@ func mountCXVI(mux *http.ServeMux) {
 		if repo==nil { writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"CXVI PostgreSQL is unavailable; check DATABASE_URL and database connectivity"});return false }
 		return true
 	}
+
+	mux.HandleFunc("GET /v1/linux/distros",func(w http.ResponseWriter,r *http.Request){
+		if !authorized(w,r){return}
+		writeJSON(w,http.StatusOK,map[string]any{"distributions":towers.LinuxCatalog(),"runtime":"docker-container"})
+	})
+	mux.HandleFunc("PUT /v1/towers/{id}/linux",func(w http.ResponseWriter,r *http.Request){
+		if !authorized(w,r){return}
+		var input struct { Distro string `json:"distro"` }
+		if err:=decodeBody(w,r,&input);err!=nil{writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid Linux distro selection"});return}
+		item,err:=repo.SelectLinux(r.Context(),r.PathValue("id"),input.Distro,"control-plane")
+		if err!=nil{cxviError(w,err);return}
+		writeJSON(w,http.StatusOK,map[string]any{"tower":item,"message":"Linux distribution selected. Container execution is not started by this endpoint."})
+	})
+
 	mux.HandleFunc("GET /v1/towers",func(w http.ResponseWriter,r *http.Request){
 		if !authorized(w,r){return}
 		items,err:=repo.ListTowers(r.Context());if err!=nil{writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"could not list virtual towers"});return}
