@@ -81,6 +81,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23.x"
+      - name: Resolve Go dependencies
+        run: go mod tidy
       - name: Build native CheeseX Node
         env:
           GOOS: ${{ matrix.goos }}
