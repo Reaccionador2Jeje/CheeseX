@@ -22,8 +22,6 @@ CREATE TABLE IF NOT EXISTS storage_invites (
   zone TEXT NOT NULL,
   rpc_address TEXT NOT NULL,
   capacity_bytes INTEGER NOT NULL CHECK (capacity_bytes > 0),
-  s3_credentials_ciphertext TEXT,
-  s3_credentials_iv TEXT,
   expires_at TEXT NOT NULL,
   consumed_at TEXT,
   created_at TEXT NOT NULL
