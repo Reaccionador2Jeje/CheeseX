@@ -324,6 +324,7 @@ cheesex storage pools create \
   --region garage
 
 cheesex storage pools list
+unset CHEESEX_STORAGE_RPC_SECRET
 ~~~
 
 The Worker encrypts the RPC secret when the pool is created; the local environment variable can be unset immediately. Providers receive the secret only through their own one-time authenticated invitation. For every provider, create a one-time invitation:
