@@ -96,8 +96,8 @@ func JoinStorage(ctx context.Context, configPath, invitationCode string) (*Stora
 	}
 	member := response.StorageCluster
 	if member.PoolID == "" || !regexp.MustCompile("^[a-fA-F0-9]{64}$").MatchString(member.RPCSecret) ||
-		member.S3Endpoint == "" || member.S3Bucket == "" || member.S3AccessKey == "" ||
-		member.S3SecretKey == "" || !validRPCAddress(member.RPCPublicAddress) {
+		member.S3Endpoint == "" || member.S3Bucket == "" || member.S3Region == "" ||
+		!validRPCAddress(member.RPCPublicAddress) {
 		return nil, errors.New("control plane returned an incomplete Garage membership configuration")
 	}
 	member.Registered = false
@@ -106,6 +106,61 @@ func JoinStorage(ctx context.Context, configPath, invitationCode string) (*Stora
 		return nil, fmt.Errorf("save private Garage membership configuration: %w", err)
 	}
 	return &member, nil
+}
+
+func SyncStorageCredentials(ctx context.Context, configPath string) (*StorageMembership, error) {
+	path, err := DefaultConfigPath(configPath)
+	if err != nil {
+		return nil, err
+	}
+	creds, err := loadCredentials(path)
+	if err != nil {
+		return nil, fmt.Errorf("load provider credentials: %w", err)
+	}
+	if creds.Storage == nil || !creds.Storage.Registered {
+		return nil, errors.New("Garage node must be registered and the pool layout applied before syncing S3 credentials")
+	}
+	base, err := normalizeControlPlane(creds.ControlPlane)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{Timeout: 12 * time.Second}
+	var response struct {
+		Storage struct {
+			S3Endpoint  string `json:"s3_endpoint"`
+			S3Bucket    string `json:"s3_bucket"`
+			S3Region    string `json:"s3_region"`
+			S3AccessKey string `json:"s3_access_key"`
+			S3SecretKey string `json:"s3_secret_key"`
+		} `json:"storage"`
+	}
+	endpoint := fmt.Sprintf("%s/v1/providers/%s/storage/credentials/sync", base, url.PathEscape(creds.ProviderID))
+	if err := requestJSON(ctx, client, http.MethodPost, endpoint, creds.Token, map[string]any{}, &response); err != nil {
+		return nil, fmt.Errorf("sync CheeseX Storage credentials: %w", err)
+	}
+	value := response.Storage
+	parsed, err := url.Parse(value.S3Endpoint)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") ||
+		parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
+		(parsed.Scheme == "http" && parsed.Hostname() != "localhost" && net.ParseIP(parsed.Hostname()) == nil) ||
+		value.S3Bucket == "" || value.S3Region == "" || value.S3AccessKey == "" || value.S3SecretKey == "" {
+		return nil, errors.New("Control Plane returned invalid or incomplete S3 credentials")
+	}
+	if parsed.Scheme == "http" {
+		ip := net.ParseIP(parsed.Hostname())
+		if parsed.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			return nil, errors.New("remote S3 endpoints must use HTTPS")
+		}
+	}
+	creds.Storage.S3Endpoint = value.S3Endpoint
+	creds.Storage.S3Bucket = value.S3Bucket
+	creds.Storage.S3Region = value.S3Region
+	creds.Storage.S3AccessKey = value.S3AccessKey
+	creds.Storage.S3SecretKey = value.S3SecretKey
+	if err := saveCredentials(path, creds); err != nil {
+		return nil, fmt.Errorf("save synchronized Storage credentials: %w", err)
+	}
+	return creds.Storage, nil
 }
 
 func RegisterStorageNode(ctx context.Context, configPath, garageNodeID string) (*StorageMembership, error) {
@@ -159,9 +214,12 @@ func ApplyStorageEnvironment(configPath string) error {
 		return nil
 	}
 	member := creds.Storage
+	if member.S3AccessKey == "" && member.S3SecretKey == "" {
+		return nil // pool layout is active, but the operator has not provisioned this member's S3 key yet
+	}
 	if member.S3Endpoint == "" || member.S3AccessKey == "" || member.S3SecretKey == "" ||
 		member.S3Bucket == "" || member.S3Region == "" {
-		return errors.New("saved CheeseX Storage membership is incomplete")
+		return errors.New("saved CheeseX Storage S3 credentials are incomplete")
 	}
 	values := map[string]string{
 		"CHEESEX_GARAGE_ENDPOINT": member.S3Endpoint,
@@ -273,7 +331,7 @@ func WriteGarageConfig(configPath, output, metadataDir, dataDir string) error {
 	return nil
 }
 
-func WriteGarageComposeEnv(configPath, output, metadataHostDir, dataHostDir string, bootstrap bool) error {
+func WriteGarageComposeEnv(configPath, output, metadataHostDir, dataHostDir string) error {
 	providerPath, err := DefaultConfigPath(configPath)
 	if err != nil {
 		return err
@@ -283,8 +341,7 @@ func WriteGarageComposeEnv(configPath, output, metadataHostDir, dataHostDir stri
 		return fmt.Errorf("load provider credentials: %w", err)
 	}
 	member := creds.Storage
-	if member == nil || member.S3AccessKey == "" || member.S3SecretKey == "" ||
-		member.S3Bucket == "" || member.RPCSecret == "" {
+	if member == nil || member.RPCSecret == "" {
 		return errors.New("provider has not accepted a complete Storage invitation")
 	}
 	garageConfig, err := DefaultGarageConfigPath(configPath)
@@ -320,11 +377,6 @@ func WriteGarageComposeEnv(configPath, output, metadataHostDir, dataHostDir stri
 	fmt.Fprintf(&builder, "CHEESEX_GARAGE_CONFIG=%s\n", strconv.Quote(garageConfig))
 	fmt.Fprintf(&builder, "CHEESEX_GARAGE_META_DIR=%s\n", strconv.Quote(metadataHostDir))
 	fmt.Fprintf(&builder, "CHEESEX_GARAGE_DATA_DIR=%s\n", strconv.Quote(dataHostDir))
-	if bootstrap {
-		fmt.Fprintf(&builder, "GARAGE_DEFAULT_ACCESS_KEY=%s\n", strconv.Quote(member.S3AccessKey))
-		fmt.Fprintf(&builder, "GARAGE_DEFAULT_SECRET_KEY=%s\n", strconv.Quote(member.S3SecretKey))
-		fmt.Fprintf(&builder, "GARAGE_DEFAULT_BUCKET=%s\n", strconv.Quote(member.S3Bucket))
-	}
 
 	tmp, err := os.CreateTemp(filepath.Dir(output), ".garage-compose-*.env")
 	if err != nil {
