@@ -235,9 +235,9 @@ test("storage invitations are one-time and only accepted by their enrolled Linux
     STORAGE_ENCRYPTION_KEY: "22".repeat(32)
   };
   const providerToken = "provider-token-a";
-  const providerId = "provider-a";
+  const providerId = "11111111-1111-4111-8111-111111111111";
   DB.providers.set(providerId, { id: providerId, name: "Node A", platform: "linux", token_hash: await shaHex(providerToken) });
-  const poolId = "pool-a";
+  const poolId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const rpcSecret = "cd".repeat(32);
   const encrypted = await (async () => {
     const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -289,7 +289,7 @@ test("Garage layout needs three online zones and only records the operator's app
     STORAGE_TOKEN: "operator-secret",
     STORAGE_ENCRYPTION_KEY: "33".repeat(32)
   };
-  const poolId = "pool-layout";
+  const poolId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   DB.pools.set(poolId, {
     id: poolId, name: "replicated-pool", replication_factor: 3,
     s3_endpoint: "https://s3.cheesex.example", s3_bucket: "cheesex-shared",
@@ -299,7 +299,7 @@ test("Garage layout needs three online zones and only records the operator's app
 
   const nodeIds = ["a".repeat(64), "b".repeat(64), "c".repeat(64)];
   for (let index = 0; index < 3; index++) {
-    const providerId = "provider-" + index;
+    const providerId = "22222222-2222-4222-8222-00000000000" + index;
     const providerToken = "provider-token-" + index;
     DB.providers.set(providerId, {
       id: providerId, name: "Storage " + index, platform: "linux",
