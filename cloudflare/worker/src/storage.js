@@ -269,7 +269,7 @@ export async function storageAPI(request, env, url) {
   if (request.method === "GET" && layoutMatch) {
     if (!(await adminAuthorized(request, env))) return json({ error: "storage operator authorization required" }, 401);
     const pool = await env.DB.prepare(
-      "SELECT id, name, replication_factor, s3_endpoint, layout_version, status, created_at, updated_at FROM storage_pools WHERE id = ?"
+      "SELECT id, name, replication_factor, s3_endpoint, s3_bucket, s3_region, layout_version, status, created_at, updated_at FROM storage_pools WHERE id = ?"
     ).bind(layoutMatch[1]).first();
     if (!pool) return json({ error: "storage pool not found" }, 404);
     return json(await layoutState(env, pool));
@@ -281,7 +281,7 @@ export async function storageAPI(request, env, url) {
     let input;
     try { input = await readJSON(request); } catch { return json({ error: "invalid layout confirmation" }, 400); }
     const pool = await env.DB.prepare(
-      "SELECT id, name, replication_factor, s3_endpoint, layout_version, status, created_at, updated_at FROM storage_pools WHERE id = ?"
+      "SELECT id, name, replication_factor, s3_endpoint, s3_bucket, s3_region, layout_version, status, created_at, updated_at FROM storage_pools WHERE id = ?"
     ).bind(applyMatch[1]).first();
     if (!pool) return json({ error: "storage pool not found" }, 404);
     if (!Number.isInteger(input.version) || input.version !== pool.layout_version + 1) {
@@ -313,6 +313,8 @@ export async function providerStorageAPI(request, env, url) {
   if (request.method === "POST" && acceptMatch) {
     const providerId = acceptMatch[1];
     if (!(await providerAuthorized(request, env, providerId))) return json({ error: "invalid provider credentials" }, 401);
+    const provider = await env.DB.prepare("SELECT platform FROM providers WHERE id = ?").bind(providerId).first();
+    if (!provider || provider.platform !== "linux") return json({ error: "Garage storage membership requires a Linux provider" }, 422);
     let input;
     try { input = await readJSON(request); } catch { return json({ error: "invalid storage invitation" }, 400); }
     const invitationCode = typeof input.invitation_code === "string" ? input.invitation_code.trim() : "";
