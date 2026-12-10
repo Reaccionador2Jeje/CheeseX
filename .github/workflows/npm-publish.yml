@@ -121,7 +121,7 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Install WiX Toolset
         shell: pwsh
-        run: dotnet tool install --global wix
+        run: dotnet tool install --global wix --version 4.0.5
       - uses: actions/download-artifact@v4
         with:
           name: cheesex-node-windows-${{ matrix.goarch }}
@@ -136,7 +136,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/out | Out-Null
           $binary = (Resolve-Path "dist/native/cheesex-node-windows-$env:GOARCH.exe").Path
           $name = "CheeseX-Node-$env:VERSION-windows-$env:GOARCH.msi"
-          wix build -arch $env:WIX_ARCH "-dProductVersion=$env:VERSION" "-dBinaryPath=$binary" -o "dist/out/$name" installer/windows/Product.wxs
+          wix build -arch $env:WIX_ARCH "-d" "ProductVersion=$env:VERSION" "-d" "BinaryPath=$binary" -o "dist/out/$name" installer/windows/Product.wxs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $hash = (Get-FileHash "dist/out/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -Encoding ascii "dist/out/$name.sha256"
