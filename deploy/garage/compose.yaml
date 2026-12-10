@@ -1,0 +1,28 @@
+services:
+  garage:
+    image: dxflrs/garage:v2.6.0
+    container_name: cheesex-garage
+    restart: unless-stopped
+    command: ["/garage", "server", "--single-node", "--default-bucket"]
+    environment:
+      GARAGE_CONFIG_FILE: /etc/garage.toml
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?Create GARAGE_RPC_SECRET in .env}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:?Create GARAGE_ADMIN_TOKEN in .env}
+      GARAGE_METRICS_TOKEN: ${GARAGE_METRICS_TOKEN:?Create GARAGE_METRICS_TOKEN in .env}
+      GARAGE_DEFAULT_ACCESS_KEY: ${CHEESEX_GARAGE_ACCESS_KEY:?Create CHEESEX_GARAGE_ACCESS_KEY in .env}
+      GARAGE_DEFAULT_SECRET_KEY: ${CHEESEX_GARAGE_SECRET_KEY:?Create CHEESEX_GARAGE_SECRET_KEY in .env}
+      GARAGE_DEFAULT_BUCKET: ${CHEESEX_GARAGE_BUCKET:-cheesex-storage}
+    ports:
+      # Keep S3 on loopback for local development. Put an HTTPS proxy in front
+      # before allowing remote CheeseX Nodes to access this endpoint.
+      - "127.0.0.1:3900:3900"
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+      - garage-snapshots:/var/lib/garage/snapshots
+
+volumes:
+  garage-meta:
+  garage-data:
+  garage-snapshots:
