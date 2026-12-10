@@ -87,6 +87,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23.x"
+          cache: true
+      - name: Resolve Go dependencies
+        run: go mod tidy
       - name: Build Intel and Apple Silicon packages
         run: |
           set -euo pipefail
