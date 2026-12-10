@@ -121,14 +121,25 @@ func validBucketName(value string) bool {
 	if len(value) < 3 || len(value) > 63 || strings.ToLower(value) != value {
 		return false
 	}
-	for _, r := range value {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '.' {
-			continue
-		}
+	isAlphaNumeric := func(r byte) bool {
+		return (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
+	}
+	if !isAlphaNumeric(value[0]) || !isAlphaNumeric(value[len(value)-1]) {
 		return false
 	}
-	if strings.HasPrefix(value, ".") || strings.HasSuffix(value, ".") || strings.Contains(value, "..") {
-		return false
+	for i := 0; i < len(value); i++ {
+		ch := value[i]
+		if !isAlphaNumeric(ch) && ch != '-' && ch != '.' {
+			return false
+		}
+		if i > 0 {
+			previous := value[i-1]
+			if (ch == '.' && previous == '.') ||
+				(ch == '.' && previous == '-') ||
+				(ch == '-' && previous == '.') {
+				return false
+			}
+		}
 	}
 	return true
 }
