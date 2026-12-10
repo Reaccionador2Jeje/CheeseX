@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -68,7 +69,8 @@ func diskUsage(root string) (int64, error) {
 	return total, err
 }
 
-func (s *Store) Put(site, version, relative string, src io.Reader) (int64, error) {
+func (s *Store) Put(ctx context.Context, site, version, relative, contentType string, src io.Reader) (int64, error) {
+	if err := ctx.Err(); err != nil { return 0, err }
 	if !validSite(site) || !validVersion(version) {
 		return 0, ErrInvalidPath
 	}
@@ -158,7 +160,8 @@ func (s *Store) Put(site, version, relative string, src io.Reader) (int64, error
 	return n, nil
 }
 
-func (s *Store) Publish(site, version string) error {
+func (s *Store) Publish(ctx context.Context, site, version string) error {
+	if err := ctx.Err(); err != nil { return err }
 	if !validSite(site) || !validVersion(version) {
 		return ErrInvalidPath
 	}
@@ -192,7 +195,8 @@ func (s *Store) Publish(site, version string) error {
 	return replaceFile(name, filepath.Join(siteDir, ".active-version"))
 }
 
-func (s *Store) ActiveVersion(site string) (string, error) {
+func (s *Store) ActiveVersion(ctx context.Context, site string) (string, error) {
+	if err := ctx.Err(); err != nil { return "", err }
 	if !validSite(site) { return "", ErrInvalidPath }
 	siteDir := filepath.Join(s.root, site)
 	if err := rejectSymlink(siteDir); err != nil { return "", err }
@@ -327,3 +331,6 @@ func cleanRelative(value string) (string, error) {
 	}
 	return clean, nil
 }
+
+
+var _ Backend = (*Store)(nil)
