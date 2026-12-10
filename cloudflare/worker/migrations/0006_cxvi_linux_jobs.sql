@@ -19,3 +19,5 @@ CREATE INDEX IF NOT EXISTS idx_cxvi_linux_jobs_provider
   ON cxvi_linux_jobs(provider_id, status);
 CREATE INDEX IF NOT EXISTS idx_cxvi_linux_jobs_tower
   ON cxvi_linux_jobs(tower_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cxvi_linux_jobs_one_active_tower
+  ON cxvi_linux_jobs(tower_id) WHERE status IN ('queued','claimed','running');
