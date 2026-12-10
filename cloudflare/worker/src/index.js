@@ -10,7 +10,7 @@ const corsHeaders = {
 const services = [
   { id: "containers", name: "CheeseX Containers", description: "Docker-based container workloads across enrolled provider nodes.", resources: ["cpu", "memory", "network"], stage: "foundation" },
   { id: "compute", name: "CheeseX Compute", description: "CPU and memory capacity allocation for server workloads.", resources: ["cpu", "memory"], stage: "foundation" },
-  { id: "storage", name: "CheeseX Storage", description: "Provider-owned disk storage for files and persistent workload data.", resources: ["disk", "network"], stage: "foundation" },
+  { id: "storage", name: "CheeseX Storage", description: "Opt-in Garage storage pools with trusted providers, zone-aware replication and operator-reviewed layouts.", resources: ["disk", "network"], stage: "foundation" },
   { id: "databases", name: "CheeseX Database", description: "Managed database services placed near compute workloads.", resources: ["cpu", "memory", "disk"], stage: "planned" },
   { id: "hosting", name: "CheeseX Hosting", description: "Static sites served from provider-owned disks; Docker application deployments are queued for execution.", resources: ["cpu", "memory", "disk", "network"], stage: "foundation" },
   { id: "networks", name: "CheeseX Networks", description: "Private service networks and secure service-to-service connectivity.", resources: ["network"], stage: "planned" },
