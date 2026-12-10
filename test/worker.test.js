@@ -49,3 +49,28 @@ test("static uploads are no longer accepted by the control plane", async () => {
   const body = await response.json();
   assert.equal(body.code, "NODE_STORAGE_REQUIRED");
 });
+
+test("CXVI Linux job creation requires its dedicated control-plane token", async () => {
+  const response = await worker.fetch(new Request("https://cheesex.test/v1/cxvi/linux/jobs", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      tower_id: "123e4567-e89b-12d3-a456-426614174000",
+      distro: "ubuntu",
+      cpu_milli: 1000,
+      memory_mib: 512
+    })
+  }), { DB: {} });
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "CXVI authorization required" });
+});
+
+test("CXVI Linux provider job claim requires provider credentials", async () => {
+  const response = await worker.fetch(new Request("https://cheesex.test/v1/providers/123e4567-e89b-12d3-a456-426614174000/cxvi/linux-jobs/claim", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}"
+  }), { DB: {} });
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "invalid provider credentials" });
+});
