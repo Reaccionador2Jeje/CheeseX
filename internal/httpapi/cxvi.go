@@ -93,6 +93,8 @@ func mountCXVI(mux *http.ServeMux) {
 		if !authorized(w,r){return}
 		var input struct { Distro string `json:"distro"` }
 		if err:=decodeBody(w,r,&input);err!=nil{writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid Linux distro selection"});return}
+		current,err:=repo.GetTower(r.Context(),r.PathValue("id"));if err!=nil{cxviError(w,err);return}
+		if current.LinuxContainerID!="" && current.LinuxDistro!=input.Distro {writeJSON(w,http.StatusConflict,map[string]string{"error":"remove the existing Linux container before changing its distribution"});return}
 		item,err:=repo.SelectLinux(r.Context(),r.PathValue("id"),input.Distro,"control-plane")
 		if err!=nil{cxviError(w,err);return}
 		writeJSON(w,http.StatusOK,map[string]any{"tower":item,"message":"Linux distribution selected. Start it with POST /v1/towers/{id}/linux/start."})
