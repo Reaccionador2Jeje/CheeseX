@@ -231,16 +231,28 @@ async function cxviLinuxAPI(request, env, url) {
     }
     const cpuCores = Math.ceil(cpuMilli / 1000);
     const provider = await env.DB.prepare(
-      "SELECT id FROM providers WHERE platform='linux' AND datetime(updated_at) >= datetime('now','-90 seconds') AND cpu_available >= ? AND memory_available_mb >= ? ORDER BY (cpu_available * memory_available_mb) ASC LIMIT 1"
+      "SELECT p.id FROM providers p WHERE p.platform='linux' AND datetime(p.updated_at) >= datetime('now','-90 seconds') AND p.cpu_available - COALESCE((SELECT SUM(r.cpu_cores) FROM reservations r WHERE r.provider_id=p.id AND r.status='reserved' AND datetime(r.expires_at)>datetime('now')),0) - COALESCE((SELECT SUM(CAST((j.cpu_milli+999)/1000 AS INTEGER)) FROM cxvi_linux_jobs j WHERE j.provider_id=p.id AND j.status IN ('queued','claimed','running')),0) >= ? AND p.memory_available_mb - COALESCE((SELECT SUM(r.memory_mb) FROM reservations r WHERE r.provider_id=p.id AND r.status='reserved' AND datetime(r.expires_at)>datetime('now')),0) - COALESCE((SELECT SUM(j.memory_mib) FROM cxvi_linux_jobs j WHERE j.provider_id=p.id AND j.status IN ('queued','claimed','running')),0) >= ? ORDER BY (p.cpu_available * p.memory_available_mb) ASC LIMIT 1"
     ).bind(cpuCores, memoryMiB).first();
     if (!provider) return json({ error: "no online Linux provider has enough available capacity" }, 409);
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const profile = cxviLinuxImages[distro];
-    await env.DB.prepare(
-      "INSERT INTO cxvi_linux_jobs (id,provider_id,tower_id,distro,image,cpu_milli,memory_mib,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'queued',?,?)"
-    ).bind(id, provider.id, towerId, distro, profile.image, cpuMilli, memoryMiB, now, now).run();
+    try {
+      await env.DB.prepare(
+        "INSERT INTO cxvi_linux_jobs (id,provider_id,tower_id,distro,image,cpu_milli,memory_mib,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'queued',?,?)"
+      ).bind(id, provider.id, towerId, distro, profile.image, cpuMilli, memoryMiB, now, now).run();
+    } catch {
+      return json({ error: "this tower already has an active Linux execution job" }, 409);
+    }
     return json({ job: { id, provider_id: provider.id, tower_id: towerId, distro, version: profile.version, image: profile.image, cpu_milli: cpuMilli, memory_mib: memoryMiB, status: "queued", created_at: now } }, 202);
+  }
+
+  const jobLookup = path.match(/^\/v1\/cxvi\/linux\/jobs\/([0-9a-f-]+)$/i);
+  if (request.method === "GET" && jobLookup) {
+    const supplied = bearer(request);
+    if (!env.CXVI_TOKEN || !supplied || !constantTimeEqual(await sha256(supplied), await sha256(env.CXVI_TOKEN))) return json({ error: "CXVI authorization required" }, 401);
+    const job = await env.DB.prepare("SELECT id,provider_id,tower_id,distro,image,cpu_milli,memory_mib,status,message,container_id,claimed_at,created_at,updated_at FROM cxvi_linux_jobs WHERE id=?").bind(jobLookup[1]).first();
+    return job ? json({ job }) : json({ error: "Linux tower job not found" }, 404);
   }
 
   const claim = path.match(/^\/v1\/providers\/([0-9a-f-]+)\/cxvi\/linux-jobs\/claim$/i);
