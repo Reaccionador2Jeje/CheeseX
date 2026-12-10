@@ -94,6 +94,13 @@ jobs:
             echo "Release tag ${RELEASE_TAG} does not match package version v${PACKAGE_VERSION}." >&2
             exit 1
           fi
+      - name: Verify native binary assets exist on the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "${GITHUB_REF_NAME}" --json assets --jq '.assets[].name' > release-assets.txt
+          grep -Fxq "cheesex-node-linux-arm64" release-assets.txt
+          grep -Fxq "cheesex-node-linux-arm64.sha256" release-assets.txt
       - name: Publish to npm with provenance
         run: npm publish --access public --provenance
         env:
