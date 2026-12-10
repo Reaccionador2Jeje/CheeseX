@@ -259,6 +259,9 @@ func (s *GarageStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	relative := "index.html"
 	if len(parts) == 2 && parts[1] != "" {
 		relative = parts[1]
+		if strings.HasSuffix(parts[1], "/") {
+			relative += "index.html"
+		}
 	}
 	clean, err := cleanRelative(relative)
 	if err != nil {
