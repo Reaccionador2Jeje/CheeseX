@@ -55,6 +55,13 @@ function isLoopbackHost(hostname) {
   return host === "localhost" || host === "127.0.0.1" || host === "::1";
 }
 
+function validS3Bucket(value) {
+  if (typeof value !== "string" || value.length < 3 || value.length > 63 ||
+      value !== value.toLowerCase() || value.startsWith(".") || value.endsWith(".") ||
+      value.includes("..") || value.includes(".-") || value.includes("-.")) return false;
+  return /^[a-z0-9](?:[a-z0-9.-]{1,61}[a-z0-9])$/.test(value);
+}
+
 function validS3Endpoint(value) {
   if (typeof value !== "string" || value.length > 255) return false;
   try {
@@ -120,6 +127,8 @@ function publicPool(row) {
     name: row.name,
     replication_factor: row.replication_factor,
     s3_endpoint: row.s3_endpoint,
+    s3_bucket: row.s3_bucket,
+    s3_region: row.s3_region,
     layout_version: row.layout_version,
     status: row.status,
     created_at: row.created_at,
@@ -175,11 +184,14 @@ export async function storageAPI(request, env, url) {
     const name = typeof input.name === "string" ? input.name.trim().toLowerCase() : "";
     const replication = input.replication_factor;
     const endpoint = input.s3_endpoint;
+    const bucket = typeof input.s3_bucket === "string" ? input.s3_bucket.trim() : "";
+    const region = typeof input.s3_region === "string" && input.s3_region.trim() ? input.s3_region.trim() : "garage";
     const rpcSecret = input.rpc_secret;
     if (!/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/.test(name) ||
-        ![1, 3].includes(replication) || !validS3Endpoint(endpoint) ||
+        ![1, 3].includes(replication) || !validS3Endpoint(endpoint) || !validS3Bucket(bucket) ||
+        !/^[a-z0-9-]{1,32}$/.test(region) ||
         typeof rpcSecret !== "string" || !/^[a-f0-9]{64}$/i.test(rpcSecret)) {
-      return json({ error: "name, replication_factor (1 or 3), HTTPS s3_endpoint and a 32-byte hex rpc_secret are required" }, 422);
+      return json({ error: "name, replication_factor (1 or 3), HTTPS s3_endpoint, valid s3_bucket/s3_region and a 32-byte hex rpc_secret are required" }, 422);
     }
     let encrypted;
     try { encrypted = await encryptSecret(rpcSecret.toLowerCase(), env); }
@@ -188,13 +200,13 @@ export async function storageAPI(request, env, url) {
     const now = new Date().toISOString();
     try {
       await env.DB.prepare(
-        "INSERT INTO storage_pools (id, name, replication_factor, s3_endpoint, rpc_secret_ciphertext, rpc_secret_iv, layout_version, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, 'forming', ?, ?)"
-      ).bind(id, name, replication, endpoint, encrypted.ciphertext, encrypted.iv, now, now).run();
+        "INSERT INTO storage_pools (id, name, replication_factor, s3_endpoint, s3_bucket, s3_region, rpc_secret_ciphertext, rpc_secret_iv, layout_version, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'forming', ?, ?)"
+      ).bind(id, name, replication, endpoint, bucket, region, encrypted.ciphertext, encrypted.iv, now, now).run();
     } catch {
       return json({ error: "storage pool name is already in use" }, 409);
     }
     return json({
-      storage_pool: { id, name, replication_factor: replication, s3_endpoint: endpoint, layout_version: 0, status: "forming", created_at: now },
+      storage_pool: { id, name, replication_factor: replication, s3_endpoint: endpoint, s3_bucket: bucket, s3_region: region, layout_version: 0, status: "forming", created_at: now },
       security: "Garage RPC secret encrypted at rest; membership is issued only through single-use invitations."
     }, 201);
   }
@@ -202,7 +214,7 @@ export async function storageAPI(request, env, url) {
   if (request.method === "GET" && path === "/v1/storage/pools") {
     if (!(await adminAuthorized(request, env))) return json({ error: "storage operator authorization required" }, 401);
     const rows = await env.DB.prepare(
-      "SELECT id, name, replication_factor, s3_endpoint, layout_version, status, created_at, updated_at FROM storage_pools ORDER BY created_at DESC LIMIT 100"
+      "SELECT id, name, replication_factor, s3_endpoint, s3_bucket, s3_region, layout_version, status, created_at, updated_at FROM storage_pools ORDER BY created_at DESC LIMIT 100"
     ).all();
     return json({ storage_pools: rows.results || [] });
   }
@@ -216,11 +228,15 @@ export async function storageAPI(request, env, url) {
     const zone = typeof input.zone === "string" ? input.zone.trim().toLowerCase() : "";
     const rpcAddress = typeof input.rpc_address === "string" ? input.rpc_address.trim() : "";
     const capacityBytes = input.capacity_bytes;
+    const s3AccessKey = typeof input.s3_access_key === "string" ? input.s3_access_key.trim() : "";
+    const s3SecretKey = typeof input.s3_secret_key === "string" ? input.s3_secret_key : "";
     const expiresMinutes = input.expires_minutes === undefined ? 60 : input.expires_minutes;
     if (!providerId || !validZone(zone) || !validRPCAddress(rpcAddress) ||
         !Number.isSafeInteger(capacityBytes) || capacityBytes <= 0 ||
+        s3AccessKey.length < 3 || s3AccessKey.length > 128 ||
+        s3SecretKey.length < 16 || s3SecretKey.length > 256 ||
         !Number.isInteger(expiresMinutes) || expiresMinutes < 5 || expiresMinutes > 1440) {
-      return json({ error: "provider_id, zone, rpc_address (port 3901), capacity_bytes and expires_minutes (5-1440) are required" }, 422);
+      return json({ error: "provider_id, zone, rpc_address (port 3901), capacity_bytes, per-provider S3 credentials and expires_minutes (5-1440) are required" }, 422);
     }
     const pool = await env.DB.prepare("SELECT id, status FROM storage_pools WHERE id = ?").bind(inviteMatch[1]).first();
     if (!pool || pool.status === "disabled") return json({ error: "storage pool not found or disabled" }, 404);
@@ -233,13 +249,19 @@ export async function storageAPI(request, env, url) {
       "SELECT id FROM storage_invites WHERE provider_id = ? AND consumed_at IS NULL AND expires_at > ?"
     ).bind(providerId, new Date().toISOString()).first();
     if (pending) return json({ error: "provider already has an active storage invitation" }, 409);
+    let encryptedS3;
+    try {
+      encryptedS3 = await encryptSecret(JSON.stringify({ access_key: s3AccessKey, secret_key: s3SecretKey }), env);
+    } catch {
+      return json({ error: "storage encryption key is invalid or unavailable" }, 503);
+    }
     const id = crypto.randomUUID();
     const invitationCode = randomToken(32);
     const now = new Date();
     const expiresAt = new Date(now.getTime() + expiresMinutes * 60000).toISOString();
     await env.DB.prepare(
-      "INSERT INTO storage_invites (id, pool_id, provider_id, token_hash, zone, rpc_address, capacity_bytes, expires_at, consumed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)"
-    ).bind(id, inviteMatch[1], providerId, await sha256(invitationCode), zone, rpcAddress, capacityBytes, expiresAt, now.toISOString()).run();
+      "INSERT INTO storage_invites (id, pool_id, provider_id, token_hash, zone, rpc_address, capacity_bytes, s3_credentials_ciphertext, s3_credentials_iv, expires_at, consumed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)"
+    ).bind(id, inviteMatch[1], providerId, await sha256(invitationCode), zone, rpcAddress, capacityBytes, encryptedS3.ciphertext, encryptedS3.iv, expiresAt, now.toISOString()).run();
     return json({ invitation: { id, provider_id: providerId, zone, rpc_address: rpcAddress, capacity_bytes: capacityBytes, expires_at: expiresAt }, invitation_code: invitationCode }, 201);
   }
 
@@ -297,11 +319,11 @@ export async function providerStorageAPI(request, env, url) {
     if (!/^[a-f0-9]{64}$/i.test(invitationCode)) return json({ error: "invalid storage invitation" }, 422);
     const now = new Date().toISOString();
     const invite = await env.DB.prepare(
-      "SELECT id, pool_id, zone, rpc_address, capacity_bytes FROM storage_invites WHERE provider_id = ? AND token_hash = ? AND consumed_at IS NULL AND expires_at > ?"
+      "SELECT id, pool_id, zone, rpc_address, capacity_bytes, s3_credentials_ciphertext, s3_credentials_iv FROM storage_invites WHERE provider_id = ? AND token_hash = ? AND consumed_at IS NULL AND expires_at > ?"
     ).bind(providerId, await sha256(invitationCode), now).first();
     if (!invite) return json({ error: "storage invitation is invalid, expired or already used" }, 404);
     const pool = await env.DB.prepare(
-      "SELECT id, name, replication_factor, s3_endpoint, rpc_secret_ciphertext, rpc_secret_iv, status FROM storage_pools WHERE id = ?"
+      "SELECT id, name, replication_factor, s3_endpoint, s3_bucket, s3_region, rpc_secret_ciphertext, rpc_secret_iv, status FROM storage_pools WHERE id = ?"
     ).bind(invite.pool_id).first();
     if (!pool || pool.status === "disabled") return json({ error: "storage pool is unavailable" }, 409);
     const existing = await env.DB.prepare("SELECT id FROM storage_members WHERE provider_id = ?").bind(providerId).first();
@@ -310,9 +332,11 @@ export async function providerStorageAPI(request, env, url) {
       "UPDATE storage_invites SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at > ?"
     ).bind(now, invite.id, now).run();
     if (!consumed.meta || consumed.meta.changes !== 1) return json({ error: "storage invitation was already used" }, 409);
-    let rpcSecret;
-    try { rpcSecret = await decryptSecret(pool.rpc_secret_ciphertext, pool.rpc_secret_iv, env); }
-    catch { return json({ error: "storage pool encryption key is unavailable" }, 503); }
+    let rpcSecret, s3Credentials;
+    try {
+      rpcSecret = await decryptSecret(pool.rpc_secret_ciphertext, pool.rpc_secret_iv, env);
+      s3Credentials = JSON.parse(await decryptSecret(invite.s3_credentials_ciphertext, invite.s3_credentials_iv, env));
+    } catch { return json({ error: "storage pool encryption key is unavailable" }, 503); }
     const peers = await env.DB.prepare(
       "SELECT garage_node_id, rpc_address FROM storage_members WHERE pool_id = ? AND garage_node_id IS NOT NULL AND status IN ('pending_layout', 'active') ORDER BY created_at ASC LIMIT 32"
     ).bind(pool.id).all();
@@ -331,6 +355,10 @@ export async function providerStorageAPI(request, env, url) {
         pool_name: pool.name,
         replication_factor: pool.replication_factor,
         s3_endpoint: pool.s3_endpoint,
+        s3_bucket: pool.s3_bucket,
+        s3_region: pool.s3_region,
+        s3_access_key: s3Credentials.access_key,
+        s3_secret_key: s3Credentials.secret_key,
         rpc_secret: rpcSecret,
         rpc_public_address: invite.rpc_address,
         zone: invite.zone,
