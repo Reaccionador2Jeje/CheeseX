@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -114,7 +115,14 @@ func parseGarageEndpoint(raw string) (string, bool, error) {
 	if u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		return "", false, errors.New("Garage endpoint must contain only the scheme and host, without credentials, path, query or fragment")
 	}
-	return u.Host, u.Scheme == "https", nil
+	secure := u.Scheme == "https"
+	hostname := strings.Trim(u.Hostname(), "[]")
+	ip := net.ParseIP(hostname)
+	loopback := hostname == "localhost" || (ip != nil && ip.IsLoopback())
+	if !secure && !loopback {
+		return "", false, errors.New("non-loopback Garage endpoints must use HTTPS to protect S3 credentials in transit")
+	}
+	return u.Host, secure, nil
 }
 
 func validBucketName(value string) bool {
