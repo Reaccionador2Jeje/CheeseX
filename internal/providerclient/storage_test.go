@@ -38,7 +38,6 @@ func TestJoinStorageSavesPrivateMembership(t *testing.T) {
 				PoolID: "pool-123", PoolName: "trusted-storage",
 				ReplicationFactor: 3, S3Endpoint: "https://s3.example.test",
 				S3Bucket: "cheesex-shared", S3Region: "garage",
-				S3AccessKey: "GKprovider", S3SecretKey: strings.Repeat("s", 40),
 				RPCSecret: strings.Repeat("a", 64), RPCPublicAddress: "node-a.mesh:3901",
 				Zone: "zone-a", CapacityBytes: 100000000000,
 				BootstrapPeers: []string{},
@@ -67,8 +66,8 @@ func TestJoinStorageSavesPrivateMembership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.Storage == nil || saved.Storage.S3SecretKey != strings.Repeat("s", 40) {
-		t.Fatal("storage credentials were not saved")
+	if saved.Storage == nil || saved.Storage.S3SecretKey != "" || saved.Storage.RPCSecret != strings.Repeat("a", 64) {
+		t.Fatal("Storage membership without S3 credentials was not saved")
 	}
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(path)
@@ -252,14 +251,12 @@ func TestRegisterStorageNodeAndHeartbeat(t *testing.T) {
 	}
 }
 
-func TestWriteGarageComposeEnvOnlyIncludesBootstrapSecretsWhenRequested(t *testing.T) {
+func TestWriteGarageComposeEnvContainsOnlyPersistentNodePaths(t *testing.T) {
 	dir := t.TempDir()
 	providerPath := filepath.Join(dir, "provider.json")
 	member := &StorageMembership{
-		PoolID: "pool-1", S3Endpoint: "https://s3.example.test",
-		S3Bucket: "cheesex-shared", S3Region: "garage",
-		S3AccessKey: "GKprovider", S3SecretKey: strings.Repeat("s", 40),
-		RPCSecret: strings.Repeat("b", 64), RPCPublicAddress: "node-a.mesh:3901",
+		PoolID: "pool-1", RPCSecret: strings.Repeat("b", 64),
+		RPCPublicAddress: "node-a.mesh:3901",
 	}
 	if err := saveCredentials(providerPath, credentials{
 		ProviderID: "provider-1", Token: "provider-token",
@@ -268,49 +265,87 @@ func TestWriteGarageComposeEnvOnlyIncludesBootstrapSecretsWhenRequested(t *testi
 		t.Fatal(err)
 	}
 
-	normalPath := filepath.Join(dir, "member.env")
-	if err := WriteGarageComposeEnv(providerPath, normalPath, "", "", false); err != nil {
+	output := filepath.Join(dir, "compose.env")
+	if err := WriteGarageComposeEnv(providerPath, output, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	normalBytes, err := os.ReadFile(normalPath)
+	data, err := os.ReadFile(output)
 	if err != nil {
 		t.Fatal(err)
 	}
-	normal := string(normalBytes)
-	if strings.Contains(normal, member.S3SecretKey) || strings.Contains(normal, "GARAGE_DEFAULT_SECRET_KEY") {
-		t.Fatal("regular pool member Compose env must not contain bootstrap credentials")
+	content := string(data)
+	for _, required := range []string{"CHEESEX_GARAGE_CONFIG=", "CHEESEX_GARAGE_META_DIR=", "CHEESEX_GARAGE_DATA_DIR="} {
+		if !strings.Contains(content, required) {
+			t.Errorf("Compose env is missing %s", required)
+		}
 	}
-
-	bootstrapPath := filepath.Join(dir, "bootstrap.env")
-	if err := WriteGarageComposeEnv(providerPath, bootstrapPath, "", "", true); err != nil {
-		t.Fatal(err)
-	}
-	bootstrapBytes, err := os.ReadFile(bootstrapPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bootstrap := string(bootstrapBytes)
-	for _, expected := range []string{
-		"CHEESEX_GARAGE_CONFIG=",
-		"CHEESEX_GARAGE_META_DIR=",
-		"CHEESEX_GARAGE_DATA_DIR=",
-		"GARAGE_DEFAULT_ACCESS_KEY=" + strconv.Quote(member.S3AccessKey),
-		"GARAGE_DEFAULT_SECRET_KEY=" + strconv.Quote(member.S3SecretKey),
-		"GARAGE_DEFAULT_BUCKET=" + strconv.Quote(member.S3Bucket),
-	} {
-		if !strings.Contains(bootstrap, expected) {
-			t.Errorf("bootstrap env missing %q", expected)
+	for _, forbidden := range []string{"GARAGE_DEFAULT_ACCESS_KEY", "GARAGE_DEFAULT_SECRET_KEY", "GARAGE_DEFAULT_BUCKET"} {
+		if strings.Contains(content, forbidden) {
+			t.Errorf("Compose env must not contain bootstrap setting %s", forbidden)
 		}
 	}
 	if runtime.GOOS != "windows" {
-		for _, path := range []string{normalPath, bootstrapPath} {
-			info, err := os.Stat(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if info.Mode().Perm() != 0600 {
-				t.Errorf("%s permissions = %o, want 600", path, info.Mode().Perm())
-			}
+		info, err := os.Stat(output)
+		if err != nil {
+			t.Fatal(err)
 		}
+		if info.Mode().Perm() != 0600 {
+			t.Fatalf("Compose env permissions = %o, want 600", info.Mode().Perm())
+		}
+	}
+}
+
+func TestSyncStorageCredentialsAfterLayoutActivation(t *testing.T) {
+	var syncCount int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/providers/provider-sync/storage/credentials/sync" {
+			t.Fatalf("unexpected storage sync path: %s", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer provider-token" {
+			t.Fatal("provider sync request missing bearer token")
+		}
+		syncCount++
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"storage": map[string]string{
+				"s3_endpoint": "https://s3.example.test",
+				"s3_bucket": "cheesex-shared",
+				"s3_region": "garage",
+				"s3_access_key": "GKprovider",
+				"s3_secret_key": strings.Repeat("s", 40),
+			},
+		})
+	}))
+	defer server.Close()
+
+	path := filepath.Join(t.TempDir(), "provider.json")
+	member := &StorageMembership{
+		PoolID: "pool-1", RPCSecret: strings.Repeat("b", 64),
+		RPCPublicAddress: "node-a.mesh:3901", Registered: true,
+	}
+	if err := saveCredentials(path, credentials{
+		ProviderID: "provider-sync", Token: "provider-token",
+		ControlPlane: server.URL, Storage: member,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	synced, err := SyncStorageCredentials(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if syncCount != 1 {
+		t.Fatalf("sync calls = %d, want 1", syncCount)
+	}
+	if synced.S3AccessKey != "GKprovider" || synced.S3SecretKey != strings.Repeat("s", 40) ||
+		synced.S3Bucket != "cheesex-shared" || synced.S3Region != "garage" {
+		t.Fatalf("unexpected synchronized credentials: %+v", synced)
+	}
+	saved, err := loadCredentials(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Storage == nil || saved.Storage.S3SecretKey != strings.Repeat("s", 40) {
+		t.Fatal("synchronized per-provider S3 secret was not persisted")
 	}
 }
