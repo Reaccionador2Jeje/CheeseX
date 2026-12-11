@@ -117,10 +117,12 @@ func mountCXVI(mux *http.ServeMux) {
 		if !authorized(w,r){return}
 		var input struct { Distro string `json:"distro"` }
 		if err:=decodeBody(w,r,&input);err!=nil{writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid Linux distro selection"});return}
-		if strings.ToLower(strings.TrimSpace(input.Distro))!="debian"{writeJSON(w,http.StatusUnprocessableEntity,map[string]string{"error":"cloud runtime currently supports Debian 13 (Trixie)"});return}
+		distro:=strings.ToLower(strings.TrimSpace(input.Distro))
+		if distro!="debian"{writeJSON(w,http.StatusUnprocessableEntity,map[string]string{"error":"cloud runtime currently supports Debian 13 (Trixie)"});return}
 		current,err:=repo.GetTower(r.Context(),r.PathValue("id"));if err!=nil{cxviError(w,err);return}
-		if current.LinuxDistro!=""&&current.LinuxDistro!=input.Distro{writeJSON(w,http.StatusConflict,map[string]string{"error":"stop and remove the current Linux profile before changing distributions"});return}
-		item,err:=repo.SelectLinux(r.Context(),r.PathValue("id"),"debian","control-plane")
+		if current.LinuxDistro!=""&&current.LinuxDistro!=distro{writeJSON(w,http.StatusConflict,map[string]string{"error":"stop and remove the current Linux profile before changing distributions"});return}
+		if current.LinuxDistro==distro{writeJSON(w,http.StatusOK,map[string]any{"tower":current,"message":"Debian is already selected for this tower."});return}
+		item,err:=repo.SelectLinux(r.Context(),r.PathValue("id"),distro,"control-plane")
 		if err!=nil{cxviError(w,err);return}
 		writeJSON(w,http.StatusOK,map[string]any{"tower":item,"message":"Debian selected. Start it with POST /v1/towers/{id}/linux/start; no local Docker node is required."})
 	})
