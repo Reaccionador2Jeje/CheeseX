@@ -59,6 +59,10 @@ CXVI selects the smallest instance that meets both requested CPU and memory. Pro
 
 Cloudflare's published pricing says Containers are not available on the Free plan. They require Workers Paid ($5 USD/month) and include monthly CPU, memory, and disk allowances; extra use and network egress may cost more. Do not enable this runtime in production until the account owner has checked the plan and billing settings. Reviewing or committing this code does not start a container.
 
+## CheeseX API bridge
+
+The existing Go CXVI API now forwards Linux tower start/stop/status/command operations to this Cloudflare runtime instead of calling Docker Engine on the local node. Set `CHEESEX_CXVI_TOKEN` to the same secret value configured as the Worker's `CXVI_TOKEN`. `CHEESEX_CXVI_CLOUD_URL` is optional; it defaults to the CheeseX Control Plane Worker URL. Neon remains the logical tower registry for the Go API. The direct Worker API above can also be called from a phone or other client without running the Go API.
+
 ## Deployment
 
 1. Apply `migrations/0007_cxvi_cloud_linux_towers.sql` to Control Plane D1.
