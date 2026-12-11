@@ -1,5 +1,3 @@
-import { DurableObject } from "cloudflare:workers";
-
 const IMAGE = "cloudflare/debian-trixie";
 const IDLE_MS = 5 * 60 * 1000;
 const OUTPUT_LIMIT = 32768;
@@ -58,9 +56,10 @@ async function readLimited(stream) {
   return { text: new TextDecoder().decode(bytes), truncated };
 }
 
-export class CXVILinuxTower extends DurableObject {
+export class CXVILinuxTower {
   constructor(ctx, env) {
-    super(ctx, env);
+    this.ctx = ctx;
+    this.env = env;
     if (ctx.container?.running) void ctx.blockConcurrencyWhile(() => ctx.container.setInactivityTimeout(IDLE_MS));
   }
 
