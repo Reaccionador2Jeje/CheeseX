@@ -25,6 +25,7 @@ jobs:
         run: |
           node --check cloudflare/worker/src/index.js
           node --check cloudflare/worker/src/storage.js
+          node --check cloudflare/worker/src/cxvi-cloud-linux.js
       - name: Run JavaScript and Worker tests
         if: runner.os == 'Linux'
         run: npm test
