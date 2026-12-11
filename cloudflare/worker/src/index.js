@@ -1,4 +1,6 @@
 import { storageAPI, providerStorageAPI } from "./storage.js";
+import { cxviCloudLinuxAPI } from "./cxvi-cloud-linux.js";
+export { CXVILinuxTower } from "./cxvi-cloud-linux.js";
 
 const corsHeaders = {
   "access-control-allow-origin": "*",
@@ -300,6 +302,10 @@ async function serveStaticSite(request, env, url) {
 
 async function api(request, env, url) {
   const path = url.pathname;
+  if (path.startsWith("/v1/cxvi/linux/cloud-towers")) {
+    const result = await cxviCloudLinuxAPI(request, env, url);
+    if (result) return result;
+  }
   if (path.startsWith("/v1/cxvi/") || /\/cxvi\/linux-jobs\//.test(path)) {
     const result = await cxviLinuxAPI(request, env, url);
     if (result) return result;
