@@ -11,7 +11,6 @@ import (
 
 	"github.com/Reaccionador2Jeje/CheeseX/internal/virtual/persistence"
 	"github.com/Reaccionador2Jeje/CheeseX/internal/virtual/towers"
- workload "github.com/Reaccionador2Jeje/CheeseX/internal/runtime"
 )
 
 type cxviRepository interface {
@@ -40,66 +39,91 @@ func mountCXVI(mux *http.ServeMux) {
 		return true
 	}
 
-
-	linuxEngine:=workload.New()
+	cloudLinux := newCloudLinuxClient(token)
 	mux.HandleFunc("POST /v1/towers/{id}/linux/start",func(w http.ResponseWriter,r *http.Request){
 		if !authorized(w,r){return}
 		tower,err:=repo.GetTower(r.Context(),r.PathValue("id"));if err!=nil{cxviError(w,err);return}
-		if tower.LinuxDistro==""{writeJSON(w,http.StatusConflict,map[string]string{"error":"select a Linux distribution before starting the tower"});return}
+		if tower.LinuxDistro==""{writeJSON(w,http.StatusConflict,map[string]string{"error":"select Debian Linux before starting the tower"});return}
+		if tower.LinuxDistro!="debian"{writeJSON(w,http.StatusUnprocessableEntity,map[string]string{"error":"the cloud runtime currently supports Debian 13 (Trixie) only"});return}
 		if tower.LinuxStatus==towers.LinuxRunning {
-			state,statusErr:=linuxEngine.LinuxTowerStatus(r.Context(),tower.ID)
-			if statusErr==nil {writeJSON(w,http.StatusOK,map[string]any{"tower":tower,"runtime":state});return}
+			state,statusErr:=cloudLinux.status(r.Context(),tower.ID)
+			if statusErr==nil && cloudRuntimeRunning(state) {writeJSON(w,http.StatusOK,map[string]any{"tower":tower,"runtime":state});return}
 		}
-		if err:=linuxEngine.Available(r.Context());err!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"Docker Engine is unavailable on this CheeseX node"});return}
-		state,err:=linuxEngine.StartLinuxTower(r.Context(),tower.ID,tower.LinuxDistro,tower.Capacity)
+		state,err:=cloudLinux.start(r.Context(),tower)
 		if err!=nil{
 			_,_=repo.SetLinuxRuntime(r.Context(),tower.ID,towers.LinuxFailed,"","control-plane")
-			writeJSON(w,http.StatusBadGateway,map[string]string{"error":"could not start Linux container; check Docker Engine and image availability"})
+			writeJSON(w,http.StatusBadGateway,map[string]string{"error":err.Error()})
 			return
 		}
-		updated,err:=repo.SetLinuxRuntime(r.Context(),tower.ID,towers.LinuxRunning,state.ContainerID,"control-plane")
-		if err!=nil{_ = linuxEngine.DeleteLinuxTower(r.Context(),tower.ID);writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"container started but tower state could not be saved; container was removed"});return}
+		updated,err:=repo.SetLinuxRuntime(r.Context(),tower.ID,towers.LinuxRunning,"","control-plane")
+		if err!=nil{
+			_,_=cloudLinux.stop(r.Context(),tower.ID)
+			writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"cloud tower started but Neon state could not be saved; tower was stopped with its snapshot preserved"})
+			return
+		}
 		writeJSON(w,http.StatusCreated,map[string]any{"tower":updated,"runtime":state})
 	})
 	mux.HandleFunc("DELETE /v1/towers/{id}/linux/container",func(w http.ResponseWriter,r *http.Request){
 		if !authorized(w,r){return}
 		tower,err:=repo.GetTower(r.Context(),r.PathValue("id"));if err!=nil{cxviError(w,err);return}
-		if err:=linuxEngine.DeleteLinuxTower(r.Context(),tower.ID);err!=nil{writeJSON(w,http.StatusBadGateway,map[string]string{"error":"could not remove Linux container; verify that it exists on this node"});return}
-		updated,err:=repo.SetLinuxRuntime(r.Context(),tower.ID,towers.LinuxSelected,"","control-plane")
+		if tower.LinuxDistro==""{writeJSON(w,http.StatusConflict,map[string]string{"error":"tower has no selected Linux distribution"});return}
+		state,err:=cloudLinux.stop(r.Context(),tower.ID)
+		if err!=nil{writeJSON(w,http.StatusBadGateway,map[string]string{"error":err.Error()});return}
+		updated,err:=repo.SetLinuxRuntime(r.Context(),tower.ID,towers.LinuxStopped,"","control-plane")
 		if err!=nil{cxviError(w,err);return}
-		writeJSON(w,http.StatusOK,map[string]any{"tower":updated,"status":"container_removed"})
+		writeJSON(w,http.StatusOK,map[string]any{"tower":updated,"runtime":state,"status":"stopped_snapshot_preserved"})
 	})
 	mux.HandleFunc("POST /v1/towers/{id}/linux/stop",func(w http.ResponseWriter,r *http.Request){
 		if !authorized(w,r){return}
 		tower,err:=repo.GetTower(r.Context(),r.PathValue("id"));if err!=nil{cxviError(w,err);return}
 		if tower.LinuxDistro==""{writeJSON(w,http.StatusConflict,map[string]string{"error":"tower has no selected Linux distribution"});return}
-		if err:=linuxEngine.StopLinuxTower(r.Context(),tower.ID);err!=nil{writeJSON(w,http.StatusBadGateway,map[string]string{"error":"could not stop Linux container; verify this tower is running on this node"});return}
-		updated,err:=repo.SetLinuxRuntime(r.Context(),tower.ID,towers.LinuxStopped,tower.LinuxContainerID,"control-plane")
+		state,err:=cloudLinux.stop(r.Context(),tower.ID)
+		if err!=nil{writeJSON(w,http.StatusBadGateway,map[string]string{"error":err.Error()});return}
+		updated,err:=repo.SetLinuxRuntime(r.Context(),tower.ID,towers.LinuxStopped,"","control-plane")
 		if err!=nil{cxviError(w,err);return}
-		writeJSON(w,http.StatusOK,map[string]any{"tower":updated,"status":"stopped"})
+		writeJSON(w,http.StatusOK,map[string]any{"tower":updated,"runtime":state,"status":"stopped"})
 	})
 	mux.HandleFunc("GET /v1/towers/{id}/linux/runtime",func(w http.ResponseWriter,r *http.Request){
 		if !authorized(w,r){return}
 		tower,err:=repo.GetTower(r.Context(),r.PathValue("id"));if err!=nil{cxviError(w,err);return}
-		state,err:=linuxEngine.LinuxTowerStatus(r.Context(),tower.ID);if err!=nil{writeJSON(w,http.StatusNotFound,map[string]string{"error":"Linux container is not present on this node"});return}
-		writeJSON(w,http.StatusOK,map[string]any{"tower":tower,"runtime":state})
+		state,err:=cloudLinux.status(r.Context(),tower.ID)
+		if err!=nil{writeJSON(w,http.StatusBadGateway,map[string]string{"error":err.Error()});return}
+		status:=towers.LinuxStopped
+		if cloudRuntimeRunning(state){status=towers.LinuxRunning}
+		if _,err:=repo.SetLinuxRuntime(r.Context(),tower.ID,status,"","control-plane");err!=nil{cxviError(w,err);return}
+		updated,err:=repo.GetTower(r.Context(),tower.ID);if err!=nil{cxviError(w,err);return}
+		writeJSON(w,http.StatusOK,map[string]any{"tower":updated,"runtime":state})
 	})
-
+	mux.HandleFunc("POST /v1/towers/{id}/linux/exec",func(w http.ResponseWriter,r *http.Request){
+		if !authorized(w,r){return}
+		tower,err:=repo.GetTower(r.Context(),r.PathValue("id"));if err!=nil{cxviError(w,err);return}
+		if tower.LinuxDistro!="debian"{writeJSON(w,http.StatusConflict,map[string]string{"error":"select and start a Debian cloud tower first"});return}
+		var input struct { Command []string `json:"command"` }
+		if err:=decodeBody(w,r,&input);err!=nil{writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid command payload"});return}
+		if len(input.Command)==0||len(input.Command)>16{writeJSON(w,http.StatusUnprocessableEntity,map[string]string{"error":"command must contain 1-16 argv elements"});return}
+		for _,arg:=range input.Command{if strings.TrimSpace(arg)==""||len(arg)>1024{writeJSON(w,http.StatusUnprocessableEntity,map[string]string{"error":"command arguments must be non-empty and at most 1024 characters"});return}}
+		result,err:=cloudLinux.runCommand(r.Context(),tower.ID,input.Command)
+		if err!=nil{writeJSON(w,http.StatusBadGateway,map[string]string{"error":err.Error()});return}
+		updated,err:=repo.SetLinuxRuntime(r.Context(),tower.ID,towers.LinuxRunning,"","control-plane")
+		if err!=nil{cxviError(w,err);return}
+		writeJSON(w,http.StatusOK,map[string]any{"tower":updated,"result":result})
+	})
 	mux.HandleFunc("GET /v1/linux/distros",func(w http.ResponseWriter,r *http.Request){
 		if !authorized(w,r){return}
-		writeJSON(w,http.StatusOK,map[string]any{"distributions":towers.LinuxCatalog(),"runtime":"docker-container"})
+		catalog:=[]towers.LinuxDistro{{ID:"debian",Name:"Debian",Version:"13 (Trixie)",Image:"cloudflare/debian-trixie"}}
+		writeJSON(w,http.StatusOK,map[string]any{"distributions":catalog,"runtime":"cloudflare-container","provider_required":false})
 	})
 	mux.HandleFunc("PUT /v1/towers/{id}/linux",func(w http.ResponseWriter,r *http.Request){
 		if !authorized(w,r){return}
 		var input struct { Distro string `json:"distro"` }
 		if err:=decodeBody(w,r,&input);err!=nil{writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid Linux distro selection"});return}
+		if strings.ToLower(strings.TrimSpace(input.Distro))!="debian"{writeJSON(w,http.StatusUnprocessableEntity,map[string]string{"error":"cloud runtime currently supports Debian 13 (Trixie)"});return}
 		current,err:=repo.GetTower(r.Context(),r.PathValue("id"));if err!=nil{cxviError(w,err);return}
-		if current.LinuxContainerID!="" && current.LinuxDistro!=input.Distro {writeJSON(w,http.StatusConflict,map[string]string{"error":"remove the existing Linux container before changing its distribution"});return}
-		item,err:=repo.SelectLinux(r.Context(),r.PathValue("id"),input.Distro,"control-plane")
+		if current.LinuxDistro!=""&&current.LinuxDistro!=input.Distro{writeJSON(w,http.StatusConflict,map[string]string{"error":"stop and remove the current Linux profile before changing distributions"});return}
+		item,err:=repo.SelectLinux(r.Context(),r.PathValue("id"),"debian","control-plane")
 		if err!=nil{cxviError(w,err);return}
-		writeJSON(w,http.StatusOK,map[string]any{"tower":item,"message":"Linux distribution selected. Start it with POST /v1/towers/{id}/linux/start."})
+		writeJSON(w,http.StatusOK,map[string]any{"tower":item,"message":"Debian selected. Start it with POST /v1/towers/{id}/linux/start; no local Docker node is required."})
 	})
-
 	mux.HandleFunc("GET /v1/towers",func(w http.ResponseWriter,r *http.Request){
 		if !authorized(w,r){return}
 		items,err:=repo.ListTowers(r.Context());if err!=nil{writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"could not list virtual towers"});return}
