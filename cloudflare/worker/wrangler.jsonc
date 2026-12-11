@@ -2,11 +2,9 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cheesex-control-plane",
   "main": "src/index.js",
-  "compatibility_date": "2026-12-07",
+  "compatibility_date": "2026-12-11",
   "workers_dev": true,
-  "observability": {
-    "enabled": true
-  },
+  "observability": { "enabled": true },
   "d1_databases": [
     {
       "binding": "DB",
@@ -14,5 +12,16 @@
       "database_id": "3b64ca2d-d155-49f4-b8ba-45e303196641",
       "migrations_dir": "migrations"
     }
+  ],
+  "containers": [
+    { "class_name": "CXVILinuxTower", "scheduling_policy": "durable_object" }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "CXVI_LINUX_TOWERS", "class_name": "CXVILinuxTower" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["CXVILinuxTower"] }
   ]
 }
