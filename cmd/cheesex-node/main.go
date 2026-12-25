@@ -55,7 +55,7 @@ Usage:
   cheesex-node version
   cheesex-node doctor
   cheesex-node serve [--listen 127.0.0.1:9780] [--hosting-listen 127.0.0.1:9781]
-  cheesex-node connect --name "My provider" --enrollment-token TOKEN
+  cheesex-node connect --name "My provider" [--docker deploy/docker/apps.json]
   cheesex-node storage join --invitation ONE_TIME_CODE
   cheesex-node storage config [--output /path/to/garage.toml]
   cheesex-node storage env [--output /path/to/compose.env]
@@ -253,11 +253,13 @@ func runConnect(args []string) {
 	name := flags.String("name", "", "provider display name (required on first enrollment)")
 	enrollmentToken := flags.String("enrollment-token", os.Getenv("CHEESEX_ENROLLMENT_TOKEN"), "bootstrap enrollment token (or CHEESEX_ENROLLMENT_TOKEN)")
 	interval := flags.Duration("interval", 30*time.Second, "heartbeat interval")
+	docker := flags.String("docker", "", "approved Docker inventory (run from repository root)")
 	config := flags.String("config", "", "provider credentials file path")
 	_ = flags.Parse(args)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	err := providerclient.Run(ctx, providerclient.Options{
+		DockerInventory: *docker,
 		ControlPlane: *controlPlane,
 		Name: *name,
 		EnrollmentToken: *enrollmentToken,
