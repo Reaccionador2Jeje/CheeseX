@@ -1,9 +1,9 @@
 name: CheeseX Docker local
 on:
   push:
-    paths: ['deploy/docker/**', '.github/workflows/docker-local.yml']
+    paths: ['internal/providerclient/**','cmd/cheesex-node/**','cloudflare/worker/**','deploy/docker/**', '.github/workflows/docker-local.yml']
   pull_request:
-    paths: ['deploy/docker/**', '.github/workflows/docker-local.yml']
+    paths: ['internal/providerclient/**','cmd/cheesex-node/**','cloudflare/worker/**','deploy/docker/**', '.github/workflows/docker-local.yml']
 permissions:
   contents: read
 jobs:
@@ -17,8 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
-      - run: node --test docker.test.mjs
+          node-version: 24
+      - run: node --test *.test.mjs
       - run: node docker.mjs check apps.json
       - run: node docker.mjs up apps.json
       - run: curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:9080/
@@ -26,3 +26,13 @@ jobs:
         if: failure()
       - run: node docker.mjs down apps.json
         if: always()
+  node-agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: go build -mod=mod -o /tmp/cheesex-node ./cmd/cheesex-node
+      - run: /tmp/cheesex-node connect -h 2>&1 | grep -- -docker
