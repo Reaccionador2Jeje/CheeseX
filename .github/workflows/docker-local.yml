@@ -1,0 +1,28 @@
+name: CheeseX Docker local
+on:
+  push:
+    paths: ['deploy/docker/**', '.github/workflows/docker-local.yml']
+  pull_request:
+    paths: ['deploy/docker/**', '.github/workflows/docker-local.yml']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: deploy/docker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test docker.test.mjs
+      - run: node docker.mjs check apps.json
+      - run: node docker.mjs up apps.json
+      - run: curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:9080/
+      - run: node docker.mjs logs apps.json demo
+        if: failure()
+      - run: node docker.mjs down apps.json
+        if: always()
