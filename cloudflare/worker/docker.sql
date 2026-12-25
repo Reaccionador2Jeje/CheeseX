@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS docker_nodes (provider TEXT PRIMARY KEY, catalog TEXT NOT NULL, seen INTEGER NOT NULL, task TEXT);
