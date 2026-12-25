@@ -1,3 +1,4 @@
+import {panel,dockerAPI} from "./docker-panel.mjs";
 import { storageAPI, providerStorageAPI } from "./storage.js";
 import { cxviCloudLinuxAPI } from "./cxvi-cloud-linux.js";
 export { CXVILinuxTower } from "./cxvi-cloud-linux.js";
@@ -301,6 +302,7 @@ async function serveStaticSite(request, env, url) {
 }
 
 async function api(request, env, url) {
+  if(url.pathname==="/v1/docker")return dockerAPI(request,env,json,hostingAuthorized,providerAuthorized,readJSON);
   const path = url.pathname;
   if (path.startsWith("/v1/cxvi/linux/cloud-towers")) {
     const result = await cxviCloudLinuxAPI(request, env, url);
@@ -475,13 +477,14 @@ async function api(request, env, url) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if(url.pathname==="/docker")return new Response(panel,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"}});
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
     if (url.pathname.startsWith("/sites/") && (request.method === "GET" || request.method === "HEAD")) {
       try { return await serveStaticSite(request, env, url); }
       catch (error) { return new Response("Static hosting error", { status: 500 }); }
     }
     if (url.pathname === "/" || url.pathname === "/index.html") {
-      return new Response(DASHBOARD, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
+      return new Response(DASHBOARD.replace('</header>','<a href="/docker">Docker</a></header>'), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
     }
     if (url.pathname === "/favicon.ico") return new Response(null, { status: 204 });
     if (url.pathname === "/health" || url.pathname.startsWith("/v1/")) {
