@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -21,6 +22,7 @@ import (
 const defaultControlPlane = "https://cheesex-control-plane.cristopheriguaran-7.workers.dev"
 
 type Options struct {
+	DockerInventory string
 	ControlPlane    string
 	Name            string
 	EnrollmentToken string
@@ -80,6 +82,19 @@ func Run(ctx context.Context, opts Options, logf func(string, ...any)) error {
 		creds = credentials{ProviderID: enrolled.Provider.ID, Token: enrolled.ProviderToken, Name: opts.Name, ControlPlane: base}
 		if e = saveCredentials(path, creds); e != nil { return fmt.Errorf("save provider credentials: %w", e) }
 		logf("Enrolled provider %q (%s); credentials saved to %s", creds.Name, creds.ProviderID, path)
+	}
+	if opts.DockerInventory != "" {
+		if runtime.GOOS != "linux" { return errors.New("Docker provider requires Linux") }
+		data, e := json.Marshal(credentials{ProviderID: creds.ProviderID, Token: creds.Token, ControlPlane: base})
+		if e != nil { return e }
+		child := exec.CommandContext(ctx, "node", "deploy/docker/provider.mjs", opts.DockerInventory, "--connect")
+		child.Stdin = bytes.NewReader(data)
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		child.Env = append(os.Environ(), "CHEESEX_ENROLLMENT_TOKEN=", "NODE_OPTIONS=")
+		if e := child.Start(); e != nil { return e }
+		go func() {
+			if e := child.Wait(); e != nil && ctx.Err() == nil { logf("Docker provider stopped: %v", e) }
+		}()
 	}
 	send := func() error {
 		payload, e := collectPayload()
