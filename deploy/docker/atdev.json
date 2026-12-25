@@ -1,0 +1,20 @@
+[
+  {
+    "name": "memer",
+    "repo": "Memer",
+    "commit": "cd2034d4cacb4af40520a55f0616649519f01eee",
+    "port": 9101,
+    "target": 8000,
+    "cpu": 2,
+    "ram": 2048
+  },
+  {
+    "name": "cloudforge",
+    "repo": "CloudForge",
+    "commit": "771b69f005c29df3f3f4cf6133990f6c2daec31f",
+    "port": 9102,
+    "target": 8080,
+    "cpu": 1,
+    "ram": 512
+  }
+]
